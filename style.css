@@ -1,0 +1,52 @@
+:root{--bg:#111318;--karte:#1b1e25;--rand:#2a2e38;--text:#eceef3;--grau:#9aa1ad;--akzent:#ffd23f;--gruen:#3ecf8e;--rot:#ff6b6b;--blau:#5aa9ff}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:var(--bg);border-bottom:1px solid var(--rand)}
+h1{font-size:20px;margin:0}
+h2{font-size:17px;margin:22px 0 8px;color:var(--grau);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+main{padding:12px 14px calc(env(safe-area-inset-bottom) + 90px)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#15171d;border-top:1px solid var(--rand);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;color:var(--grau);padding:8px 0 10px;font-size:10.5px;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button span{font-size:20px}
+nav button.aktiv{color:var(--akzent)}
+.karte{background:var(--karte);border:1px solid var(--rand);border-radius:14px;padding:14px;margin:10px 0}
+.klein{font-size:13px;color:var(--grau)}
+.leer{color:var(--grau);text-align:center;padding:30px 10px}
+.zeile{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button.b{border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;background:var(--rand);color:var(--text)}
+button.ok{background:var(--gruen);color:#06281a}
+button.nein{background:#3a2226;color:var(--rot)}
+button.haupt{background:var(--akzent);color:#2b2200;width:100%}
+button.icon{background:none;border:0;color:var(--text);font-size:22px}
+button:disabled{opacity:.5}
+.status{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--rand)}
+.s-vorschlag{background:#2c3550;color:var(--blau)}
+.s-freigegeben{background:#173a2b;color:var(--gruen)}
+.s-produziert{background:#2a2e38;color:var(--grau)}
+.s-fehler{background:#3a2226;color:var(--rot)}
+.s-laeuft{background:#3a3417;color:var(--akzent)}
+input,textarea,select{width:100%;background:#0d0f13;border:1px solid var(--rand);color:var(--text);border-radius:10px;padding:11px;font:inherit}
+textarea{min-height:80px}
+label{display:block;margin:12px 0 4px;font-size:14px;color:var(--grau)}
+video{width:100%;border-radius:12px;background:#000;max-height:70vh}
+.segment{display:flex;background:#0d0f13;border-radius:12px;padding:4px;gap:4px;margin:6px 0 4px}
+.segment button{flex:1;border:0;background:none;color:var(--grau);padding:9px 2px;border-radius:9px;font-weight:600;font-size:12.5px}
+.segment button.aktiv{background:var(--karte);color:var(--text)}
+.kacheln{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.kachel{background:var(--karte);border:1px solid var(--rand);border-radius:12px;padding:10px;text-align:center}
+.kachel b{display:block;font-size:20px}
+.kachel span{font-size:12px;color:var(--grau)}
+.metriken{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--grau);margin-top:6px}
+.metriken b{color:var(--text)}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 80px);background:#2b2f3a;border:1px solid var(--rand);padding:12px 14px;border-radius:12px;z-index:9;font-size:15px}
+#toast.fehler{background:#3a2226;color:#ffd6d6}
+a{color:var(--blau)}
+.schalter{display:flex;justify-content:space-between;align-items:center}
+.schalter input{width:auto;transform:scale(1.4)}
+details summary{cursor:pointer;color:var(--blau);font-size:14px;margin-top:8px}
+.punkte{font-size:34px;font-weight:800;color:var(--akzent)}
+.zitat{background:#0d0f13;border-left:3px solid var(--akzent);padding:8px 10px;border-radius:6px;margin:6px 0;white-space:pre-wrap}
+.faktor{display:inline-block;background:#3a3417;color:var(--akzent);font-weight:800;border-radius:8px;padding:2px 8px;font-size:13px}
+
+.testbalken { height: 8px; border-radius: 4px; background: var(--rand); margin: 4px 0 10px; overflow: hidden; }
+.testbalken div { height: 100%; background: var(--akzent); border-radius: 4px; }

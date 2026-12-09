@@ -1,0 +1,569 @@
+// Videobot – Handy-App für den Weltschnipsel-Bot.
+// Spricht direkt mit der GitHub-API. Der Zugangsschlüssel (Token) wird nur auf diesem Gerät gespeichert.
+"use strict";
+
+const API = "https://api.github.com";
+const S = {
+  token: localStorage.getItem("vb_token") || "",
+  repo: localStorage.getItem("vb_repo") || "Julienhmnn/weltschnipsel",
+  branch: "main",
+  tab: "ideen",
+  ideenSha: null,
+  ideen: [],
+  plattform: "alle",
+  ideenFilter: "Vorschlag",
+};
+const $ = s => document.querySelector(s);
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- Hilfsfunktionen ----------
+function toast(text, fehler = false) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.className = fehler ? "fehler" : "";
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), fehler ? 6000 : 2500);
+}
+
+async function gh(pfad, { methode = "GET", body, roh = false } = {}) {
+  const r = await fetch(API + pfad, {
+    method: methode,
+    cache: "no-store",
+    headers: {
+      Authorization: "Bearer " + S.token,
+      Accept: roh ? "application/vnd.github.raw" : "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) {
+    let msg = r.status + "";
+    try { msg += " " + (await r.json()).message; } catch (_) {}
+    const e = new Error(msg);
+    e.status = r.status;
+    throw e;
+  }
+  if (roh) return r;
+  return r.status === 204 ? null : r.json();
+}
+
+const b64zuText = b64 => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, "")), c => c.charCodeAt(0)));
+function textZuB64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function dateiLesen(pfad, ref = S.branch) {
+  const d = await gh(`/repos/${S.repo}/contents/${pfad}?ref=${encodeURIComponent(ref)}`);
+  return { text: b64zuText(d.content), sha: d.sha };
+}
+async function dateiSchreiben(pfad, text, sha, nachricht) {
+  const d = await gh(`/repos/${S.repo}/contents/${pfad}`, {
+    methode: "PUT",
+    body: { message: nachricht, content: textZuB64(text), sha, branch: S.branch },
+  });
+  return d.content.sha;
+}
+
+// CSV (wie Pythons csv-Modul)
+function csvLesen(text) {
+  const zeilen = []; let feld = "", zeile = [], inQ = false;
+  text = text.replace(/^﻿/, "");
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"' && text[i + 1] === '"') { feld += '"'; i++; }
+      else if (c === '"') inQ = false;
+      else feld += c;
+    } else if (c === '"') inQ = true;
+    else if (c === ",") { zeile.push(feld); feld = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      zeile.push(feld); zeilen.push(zeile); zeile = []; feld = "";
+    } else feld += c;
+  }
+  if (feld !== "" || zeile.length) { zeile.push(feld); zeilen.push(zeile); }
+  const kopf = zeilen.shift() || [];
+  return zeilen.filter(z => z.some(x => x !== "")).map(z => Object.fromEntries(kopf.map((k, i) => [k, z[i] ?? ""])));
+}
+const SPALTEN = ["id", "idee", "status", "erstellt", "produziert", "notiz"];
+function csvSchreiben(liste) {
+  const f = v => (/[",\r\n]/.test(v = String(v ?? "")) ? '"' + v.replace(/"/g, '""') + '"' : v);
+  return [SPALTEN.join(","), ...liste.map(i => SPALTEN.map(s => f(i[s])).join(","))].join("\r\n") + "\r\n";
+}
+
+const datumDe = iso => iso ? new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+const zahl = v => v == null ? "–" : Number(v) >= 10000 ? (Number(v) / 1000).toFixed(1).replace(".", ",") + " Tsd." : Number(v).toLocaleString("de-DE", { maximumFractionDigits: 1 });
+
+// ---------- Anmeldung ----------
+function anmeldeSeite(fehler = "") {
+  $("#tabs").hidden = true;
+  $("#inhalt").innerHTML = `
+    <div class="karte">
+      <p><b>Willkommen!</b> Verbinde die App einmalig mit deinem GitHub-Projekt.</p>
+      ${fehler ? `<p style="color:var(--rot)">${esc(fehler)}</p>` : ""}
+      <label>Repository (benutzername/weltschnipsel)</label>
+      <input id="repo" placeholder="Julienhmnn/weltschnipsel" autocapitalize="off" autocorrect="off" value="${esc(S.repo)}">
+      <label>GitHub-Token (beginnt mit github_pat_)</label>
+      <input id="token" type="password" placeholder="github_pat_…" autocapitalize="off" autocorrect="off">
+      <p class="klein">Der Token wird nur auf diesem Handy gespeichert und nur an GitHub gesendet.
+      Wie du ihn erstellst, steht in der Anleitung (Abschnitt „Handy-App“).</p>
+      <button class="b haupt" id="anmelden">Verbinden</button>
+    </div>`;
+  $("#anmelden").onclick = async () => {
+    S.repo = $("#repo").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, "");
+    S.token = $("#token").value.trim();
+    try {
+      await start();
+      localStorage.setItem("vb_repo", S.repo);
+      localStorage.setItem("vb_token", S.token);
+    } catch (e) {
+      anmeldeSeite("Verbindung fehlgeschlagen: " + e.message + ". Stimmen Repository-Name und Token?");
+    }
+  };
+}
+
+async function start() {
+  const repo = await gh(`/repos/${S.repo}`);
+  S.branch = repo.default_branch;
+  $("#titel").textContent = repo.name;
+  $("#tabs").hidden = false;
+  await zeige(S.tab);
+}
+
+// ---------- Tabs ----------
+async function zeige(tab) {
+  S.tab = tab;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("aktiv", b.dataset.tab === tab));
+  $("#inhalt").innerHTML = `<p class="leer">Lädt …</p>`;
+  try {
+    await SEITEN[tab]();
+  } catch (e) {
+    if (e.status === 401) return anmeldeSeite("Der Token ist ungültig oder abgelaufen.");
+    $("#inhalt").innerHTML = `<div class="karte">Fehler: ${esc(e.message)}</div>`;
+  }
+  window.scrollTo(0, 0);
+}
+
+const SEITEN = {
+  // ----- Ideen -----
+  async ideen() {
+    const d = await dateiLesen("ideen.csv");
+    S.ideen = csvLesen(d.text);
+    S.ideenSha = d.sha;
+    ideenZeichnen();
+  },
+
+  // ----- Läufe -----
+  async laeufe() {
+    const runs = (await gh(`/repos/${S.repo}/actions/runs?per_page=15`)).workflow_runs;
+    const zeile = r => {
+      const s = r.status !== "completed" ? ["laeuft", "läuft …"]
+        : r.conclusion === "success" ? ["freigegeben", "fertig ✓"]
+        : r.conclusion === "skipped" || r.conclusion === "cancelled" ? ["produziert", "abgebrochen"] : ["fehler", "Fehler ✕"];
+      return `<div class="karte"><div class="schalter"><b>${esc(r.name)}</b><span class="status s-${s[0]}">${s[1]}</span></div>
+        <div class="klein">${datumDe(r.created_at)} · ${r.event === "schedule" ? "automatisch" : "von Hand"}</div>
+        <a class="klein" href="${esc(r.html_url)}" target="_blank" rel="noopener">Details auf GitHub</a></div>`;
+    };
+    $("#inhalt").innerHTML = `
+      <div class="karte">
+        <button class="b haupt" id="jetztVideo">▶ Jetzt ein Video erstellen</button>
+        <details><summary>Testvideo mit eigener Idee</summary>
+          <label>Idee (wird nicht in die Liste übernommen)</label><input id="testIdee">
+          <div class="zeile"><button class="b" id="testStart">Testvideo starten</button></div>
+        </details>
+        <div class="zeile"><button class="b" id="jetztAuswertung">📊 Auswertung jetzt starten</button></div>
+      </div>
+      <h2>Letzte Läufe</h2>
+      ${runs.map(zeile).join("") || `<p class="leer">Noch keine Läufe.</p>`}`;
+    const starte = async (datei, inputs, btn) => {
+      btn.disabled = true;
+      try {
+        await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs } });
+        toast("Gestartet! Dauert ca. 3–5 Minuten.");
+        setTimeout(() => S.tab === "laeufe" && zeige("laeufe"), 4000);
+      } catch (e) { toast("Start fehlgeschlagen: " + e.message, true); btn.disabled = false; }
+    };
+    $("#jetztVideo").onclick = e => starte("taeglich.yml", { test_idee: "" }, e.target);
+    $("#testStart").onclick = e => {
+      const idee = $("#testIdee").value.trim();
+      if (!idee) return toast("Bitte eine Idee eingeben.", true);
+      starte("taeglich.yml", { test_idee: idee }, e.target);
+    };
+    $("#jetztAuswertung").onclick = e => starte("woechentlich.yml", {}, e.target);
+  },
+
+  // ----- Videos -----
+  async videos() {
+    let liste = [];
+    try { liste = JSON.parse((await dateiLesen("index.json", "vorschau")).text); }
+    catch (e) { if (e.status !== 404) throw e; }
+    if (!liste.length) {
+      $("#inhalt").innerHTML = `<p class="leer">Noch keine Videos. Starte unter „Läufe“ ein Testvideo.</p>`;
+      return;
+    }
+    const statusText = v => v.status === "rohschnitt" ? `<span class="status s-laeuft">Rohschnitt – wartet auf dich</span>`
+      : v.status === "final" ? `<span class="status s-freigegeben">${v.hochgeladen ? "fertig & eingeplant" : "fertig (nicht hochgeladen)"}</span>`
+      : `<span class="status s-produziert">${v.idee_id === "test" ? "Testvideo" : v.hochgeladen ? "eingeplant" : "nicht hochgeladen"}</span>`;
+    const kritik = k => k && k.punkte ? `<details><summary>Kritiker-Agent: ${esc(k.punkte)}/10</summary>
+        ${(k.staerken || []).length ? `<div class="klein">👍 ${k.staerken.map(esc).join(" · ")}</div>` : ""}
+        ${(k.verbesserungen || []).length ? `<div class="klein">🔧 ${k.verbesserungen.map(esc).join(" · ")}</div>` : ""}</details>` : "";
+    $("#inhalt").innerHTML = liste.map((v, i) => `
+      <div class="karte">
+        <b>${esc(v.titel)}</b>
+        <div class="klein" style="margin:4px 0">${esc(v.datum)} · ${v.sekunden ? zahl(v.sekunden) + " s" : ""} · ${statusText(v)}</div>
+        ${v.wunsch ? `<div class="klein">Dein letzter Wunsch: „${esc(v.wunsch)}“</div>` : ""}
+        <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video laden</button></div>
+        ${kritik(v.kritik)}
+        ${v.status === "rohschnitt" && v.projekt ? `
+          <div class="zeile"><button class="b ok" data-frei="${i}">✓ Freigeben & veröffentlichen</button></div>
+          <details><summary>✎ Änderung wünschen</summary>
+            <textarea id="wunsch${i}" placeholder="z. B. Hook spannender, Szene 3 anderes Bild, schneller sprechen"></textarea>
+            <div class="zeile"><button class="b" data-wunsch="${i}">Überarbeiten lassen</button></div>
+          </details>
+          <div class="zeile"><button class="b nein" data-weg="${i}">✕ Verwerfen</button></div>` : ""}
+        <details><summary>Sprechtext anzeigen</summary><p class="klein">${esc(v.text)}</p></details>
+      </div>`).join("");
+    const starte = async (datei, inputs, text) => {
+      await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs } });
+      toast(text);
+    };
+    document.querySelectorAll("[data-i]").forEach(btn => btn.onclick = async () => {
+      const v = liste[btn.dataset.i];
+      btn.disabled = true; btn.textContent = "Lädt …";
+      try {
+        const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=vorschau`, { roh: true });
+        const url = URL.createObjectURL(await r.blob());
+        $("#player" + btn.dataset.i).innerHTML = `<video src="${url}" controls playsinline autoplay></video>`;
+      } catch (e) { toast("Video konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "▶ Video laden"; }
+    });
+    document.querySelectorAll("[data-frei]").forEach(b => b.onclick = async () => {
+      const v = liste[b.dataset.frei];
+      if (!confirm("Video jetzt in voller Qualität rendern" + " und (wenn Veröffentlichen an ist) zur besten Zeit einplanen?")) return;
+      b.disabled = true;
+      try { await starte("final.yml", { projekt_id: v.projekt }, "Freigegeben! Das finale Video ist in ca. 5–10 Minuten fertig."); }
+      catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
+    });
+    document.querySelectorAll("[data-wunsch]").forEach(b => b.onclick = async () => {
+      const v = liste[b.dataset.wunsch], wunsch = $("#wunsch" + b.dataset.wunsch).value.trim();
+      if (!wunsch) return toast("Bitte schreib kurz, was anders werden soll.", true);
+      b.disabled = true;
+      try { await starte("taeglich.yml", { projekt_id: v.projekt, feedback: wunsch, test_idee: "" }, "Wird überarbeitet. Der neue Rohschnitt kommt in ca. 10 Minuten."); }
+      catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
+    });
+    document.querySelectorAll("[data-weg]").forEach(b => b.onclick = () => {
+      const v = liste[b.dataset.weg];
+      if (!confirm("Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt.")) return;
+      b.disabled = true;
+      if (/^\d+$/.test(v.idee_id)) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen"; } }, `App: Rohschnitt ${v.idee_id} verworfen`);
+      else toast("Testvideo verworfen.");
+    });
+  },
+
+  // ----- Statistik -----
+  async statistik() {
+    if (!(await auswertungLaden())) return;
+    statistikZeichnen();
+  },
+
+  // ----- Helfer -----
+  async helfer() {
+    if (!(await auswertungLaden())) return;
+    helferZeichnen();
+  },
+
+  // ----- Einstellungen -----
+  async einstellungen() {
+    const d = await dateiLesen("config.yaml");
+    const wert = (k) => (d.text.match(new RegExp(`^${k}:\\s*"?([^"\\n#]*?)"?\\s*(#.*)?$`, "m")) || [])[1] || "";
+    const hochladen = wert("hochladen") === "true";
+    $("#inhalt").innerHTML = `
+      <div class="karte">
+        <div class="schalter"><div><b>Videos veröffentlichen</b>
+          <div class="klein">Aus = nur Testvideos, nichts geht online</div></div>
+          <input type="checkbox" id="hochladen" ${hochladen ? "checked" : ""}></div>
+      </div>
+      <div class="karte">
+        <label>Thema des Kanals</label><textarea id="thema">${esc(wert("thema"))}</textarea>
+        <label>Uhrzeit fürs Posten (z. B. 18:00 oder warteschlange)</label><input id="posten_um" value="${esc(wert("posten_um"))}">
+        <label>Videos pro Tag</label><input id="videos_pro_lauf" type="number" min="1" max="3" value="${esc(wert("videos_pro_lauf"))}">
+        <label>Nische: Instagram-Konten (mit Komma trennen)</label><input id="nische_instagram" placeholder="konto1, konto2" autocapitalize="off" value="${esc(wert("nische_instagram"))}">
+        <label>Nische: YouTube-Kanäle (mit Komma trennen)</label><input id="nische_youtube" placeholder="@kanal1, @kanal2" autocapitalize="off" value="${esc(wert("nische_youtube"))}">
+        <label>Dein eigener YouTube-Kanal (für Antwort-Entwürfe)</label><input id="mein_youtube" placeholder="@deinkanal" autocapitalize="off" value="${esc(wert("mein_youtube"))}">
+        <div class="zeile"><button class="b ok" id="speichern">Speichern</button></div>
+        <p class="klein">Weitere Einstellungen (Stimme, Länge, Plattformen …) findest du in config.yaml auf GitHub.</p>
+      </div>
+      <div class="karte">
+        <div class="klein">Verbunden mit <b>${esc(S.repo)}</b></div>
+        <div class="zeile"><button class="b nein" id="abmelden">Abmelden (Token von diesem Handy löschen)</button></div>
+      </div>`;
+    const ersetze = (text, k, v, zitat) => text.replace(new RegExp(`^(${k}:\\s*)("?)[^"\\n#]*?("?)(\\s*#.*)?$`, "m"),
+      (_, a, _q1, _q2, kommentar = "") => `${a}${zitat ? `"${v.replace(/"/g, "'")}"` : v}${kommentar}`);
+    const speichere = async (aenderungen, msg) => {
+      const frisch = await dateiLesen("config.yaml");
+      let t = frisch.text;
+      for (const [k, v, z] of aenderungen) t = ersetze(t, k, v, z);
+      await dateiSchreiben("config.yaml", t, frisch.sha, msg);
+      toast("Gespeichert ✓");
+    };
+    $("#hochladen").onchange = async e => {
+      const an = e.target.checked;
+      if (an && !confirm("Ab jetzt werden Videos wirklich auf TikTok, Instagram und YouTube eingeplant. Einschalten?")) { e.target.checked = false; return; }
+      try { await speichere([["hochladen", String(an), false]], `App: hochladen = ${an}`); }
+      catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
+    };
+    $("#speichern").onclick = async e => {
+      e.target.disabled = true;
+      try {
+        const uhr = $("#posten_um").value.trim();
+        if (!/^(\d{1,2}:\d{2}|warteschlange)$/.test(uhr)) throw new Error("Uhrzeit bitte wie 18:00 oder 'warteschlange'");
+        const anzahl = Math.max(1, Math.min(3, parseInt($("#videos_pro_lauf").value) || 1));
+        await speichere([["thema", $("#thema").value.trim().replace(/\n/g, " "), true], ["posten_um", uhr, true],
+          ["videos_pro_lauf", String(anzahl), false],
+          ["nische_instagram", $("#nische_instagram").value.trim(), true],
+          ["nische_youtube", $("#nische_youtube").value.trim(), true],
+          ["mein_youtube", $("#mein_youtube").value.trim(), true]], "App: Einstellungen geändert");
+      } catch (err) { toast(err.message, true); }
+      e.target.disabled = false;
+    };
+    $("#abmelden").onclick = () => {
+      localStorage.removeItem("vb_token");
+      S.token = "";
+      anmeldeSeite();
+    };
+  },
+};
+
+// ---------- Ideen zeichnen und ändern ----------
+const STATUS_TEXT = { Vorschlag: "Vorschläge", freigegeben: "Freigegeben", Rohschnitt: "Rohschnitt", produziert: "Fertig", Fehler: "Fehler", abgelehnt: "Abgelehnt" };
+function statusKlasse(s) {
+  return { vorschlag: "vorschlag", freigegeben: "freigegeben", rohschnitt: "laeuft", produziert: "produziert", fehler: "fehler", abgelehnt: "produziert" }[s.toLowerCase()] || "produziert";
+}
+function ideenZeichnen() {
+  const anzahl = s => S.ideen.filter(i => i.status.toLowerCase() === s.toLowerCase()).length;
+  const filter = S.ideenFilter;
+  const liste = S.ideen.filter(i => i.status.toLowerCase() === filter.toLowerCase());
+  if (filter === "produziert" || filter === "abgelehnt") liste.reverse();
+  const knoepfe = i => {
+    const s = i.status.toLowerCase();
+    if (s === "vorschlag") return `<button class="b ok" data-id="${i.id}" data-s="freigegeben">✓ Freigeben</button>
+      <button class="b nein" data-id="${i.id}" data-s="abgelehnt">✕ Ablehnen</button>`;
+    if (s === "freigegeben") return `<button class="b" data-id="${i.id}" data-s="Vorschlag">↩ Zurückziehen</button>`;
+    if (s === "rohschnitt") return `<button class="b" data-gehe="videos">🎬 Rohschnitt ansehen</button>`;
+    if (s === "fehler") return `<button class="b ok" data-id="${i.id}" data-s="freigegeben">↻ Nochmal versuchen</button>`;
+    if (s === "abgelehnt") return `<button class="b" data-id="${i.id}" data-s="Vorschlag">↩ Wiederherstellen</button>`;
+    return "";
+  };
+  $("#inhalt").innerHTML = `
+    <div class="segment">${["Vorschlag", "freigegeben", "Rohschnitt", "produziert", "Fehler"].map(s =>
+      `<button data-f="${s}" class="${s === filter ? "aktiv" : ""}">${STATUS_TEXT[s]} ${anzahl(s) ? "(" + anzahl(s) + ")" : ""}</button>`).join("")}</div>
+    ${filter === "freigegeben" ? `<p class="klein">Diese Ideen werden der Reihe nach produziert (oben zuerst).</p>` : ""}
+    ${liste.map(i => `
+      <div class="karte">
+        <div>${esc(i.idee)}</div>
+        <div class="klein" style="margin-top:4px"><span class="status s-${statusKlasse(i.status)}">${esc(i.status)}</span>
+          ${i.produziert ? " · " + esc(i.produziert) : i.erstellt ? " · " + esc(i.erstellt) : ""}</div>
+        ${i.notiz ? `<div class="klein" style="margin-top:4px">${esc(i.notiz)}</div>` : ""}
+        <div class="zeile">${knoepfe(i)}</div>
+      </div>`).join("") || `<p class="leer">Hier ist gerade nichts.</p>`}
+    <h2>Eigene Idee</h2>
+    <div class="karte">
+      <textarea id="neueIdee" placeholder="z. B. Warum Gähnen ansteckend ist"></textarea>
+      <div class="zeile"><button class="b ok" id="neuFrei">Hinzufügen und freigeben</button>
+      <button class="b" id="neuVorschlag">Nur als Vorschlag</button></div>
+    </div>
+    <div class="zeile"><button class="b" id="alleFrei" ${anzahl("Vorschlag") ? "" : "hidden"}>Alle Vorschläge freigeben</button></div>`;
+  document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.ideenFilter = b.dataset.f; ideenZeichnen(); });
+  document.querySelectorAll("[data-gehe]").forEach(b => b.onclick = () => zeige(b.dataset.gehe));
+  document.querySelectorAll("[data-id]").forEach(b => b.onclick = () =>
+    ideenAendern(l => { const i = l.find(x => x.id === b.dataset.id); if (i) { i.status = b.dataset.s; if (b.dataset.s === "freigegeben") i.notiz = ""; } },
+      `App: Idee ${b.dataset.id} → ${b.dataset.s}`));
+  const neu = status => {
+    const text = $("#neueIdee").value.trim().replace(/\s+/g, " ");
+    if (!text) return toast("Bitte erst eine Idee eintippen.", true);
+    ideenAendern(l => {
+      const id = Math.max(0, ...l.map(i => parseInt(i.id) || 0)) + 1;
+      l.push({ id: String(id), idee: text, status, erstellt: new Date().toISOString().slice(0, 10), produziert: "", notiz: "" });
+    }, "App: neue Idee");
+  };
+  $("#neuFrei").onclick = () => neu("freigegeben");
+  $("#neuVorschlag").onclick = () => neu("Vorschlag");
+  $("#alleFrei").onclick = () => confirm("Wirklich alle Vorschläge freigeben?") &&
+    ideenAendern(l => l.forEach(i => { if (i.status.toLowerCase() === "vorschlag") i.status = "freigegeben"; }), "App: alle Vorschläge freigegeben");
+}
+
+let speichertGerade = Promise.resolve();
+function ideenAendern(aenderung, nachricht) {
+  // Änderung sofort anzeigen, dann bei GitHub speichern (bei Konflikt neu laden und nochmal anwenden)
+  aenderung(S.ideen);
+  ideenZeichnen();
+  speichertGerade = speichertGerade.then(async () => {
+    for (let versuch = 0; versuch < 3; versuch++) {
+      try {
+        const frisch = await dateiLesen("ideen.csv");
+        const liste = csvLesen(frisch.text);
+        aenderung(liste);
+        S.ideenSha = await dateiSchreiben("ideen.csv", csvSchreiben(liste), frisch.sha, nachricht);
+        S.ideen = liste;
+        if (S.tab === "ideen") ideenZeichnen();
+        toast("Gespeichert ✓");
+        return;
+      } catch (e) {
+        if (e.status !== 409 && e.status !== 422) { toast("Speichern fehlgeschlagen: " + e.message, true); return; }
+      }
+    }
+    toast("Speichern fehlgeschlagen, bitte neu laden.", true);
+  });
+}
+
+// ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
+async function auswertungLaden() {
+  let dateien = [];
+  try { dateien = await gh(`/repos/${S.repo}/contents/daten/statistiken?ref=${S.branch}`); }
+  catch (e) { if (e.status !== 404) throw e; }
+  const jsons = dateien.filter(d => /^\d{4}-\d{2}-\d{2}\.json$/.test(d.name)).sort((a, b) => b.name.localeCompare(a.name));
+  if (!jsons.length) {
+    $("#inhalt").innerHTML = `<p class="leer">Noch keine Auswertung. Sie läuft montags und donnerstags, oder starte sie unter „Läufe“.</p>`;
+    return false;
+  }
+  S.statistik = JSON.parse((await dateiLesen(jsons[0].path)).text);
+  return true;
+}
+
+// ---------- Helfer zeichnen ----------
+function helferZeichnen() {
+  const st = S.statistik, plan = st.wochenplan || {}, profil = st.profil || {}, antworten = st.antworten || [];
+  const bio = profil.neue_bio || {};
+  const kopieren = (text) => `<button class="b" data-kopie="${esc(text)}">📋 Kopieren</button>`;
+  $("#inhalt").innerHTML = `
+    <p class="klein">Stand: ${esc(st.datum || "")}. Die Helfer machen nur Vorschläge, abschicken tust du selbst.</p>
+
+    <h2>📅 Wochenplan</h2>
+    ${plan.tipp ? `<div class="karte"><b>Tipp der Woche:</b> ${esc(plan.tipp)}</div>` : ""}
+    ${(plan.tage || []).map(t => `<div class="karte">
+        <b>${esc(t.datum)}</b> · <span class="klein">TikTok ${esc(t.tiktok || "–")} · Insta ${esc(t.instagram || "–")} · YouTube ${esc(t.youtube || "–")}</span>
+        <div style="margin-top:4px">${esc(t.idee)}</div>
+        <div class="klein">${esc(t.warum || "")}</div></div>`).join("") || `<p class="leer">Noch kein Wochenplan.</p>`}
+
+    <h2>👤 Profil-Check</h2>
+    ${profil.punkte ? `<div class="karte">
+        <div class="schalter"><div>Dein Profil</div><div class="punkte">${esc(profil.punkte)}/10</div></div>
+        ${(profil.staerken || []).length ? `<div class="klein" style="margin-top:6px">👍 ${profil.staerken.map(esc).join(" · ")}</div>` : ""}
+        ${(profil.schwaechen || []).length ? `<div class="klein" style="margin-top:4px">👎 ${profil.schwaechen.map(esc).join(" · ")}</div>` : ""}
+        ${profil.neuer_name ? `<label>Vorschlag Name</label><div class="zitat">${esc(profil.neuer_name)}</div><div class="zeile">${kopieren(profil.neuer_name)}</div>` : ""}
+        ${Object.entries(bio).map(([p, t]) => `<label>Neue Bio für ${esc(NAMEN[p] || p)}</label><div class="zitat">${esc(t)}</div><div class="zeile">${kopieren(t)}</div>`).join("")}
+        ${(profil.tipps || []).length ? `<label>Tipps</label><ul class="klein">${profil.tipps.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      </div>` : `<p class="leer">Noch kein Profil-Check. Trag dein Profil in config.yaml unter „mein_profil“ ein oder richte den Instagram-Zugang ein.</p>`}
+
+    <h2>💬 Antworten auf Kommentare</h2>
+    ${antworten.map(a => `<div class="karte">
+        <div class="klein">${esc(NAMEN[a.plattform] || a.plattform)} · ${esc(a.von)} · ${esc(a.datum)} · <a href="${esc(a.link)}" target="_blank" rel="noopener">Video öffnen</a></div>
+        <div style="margin-top:4px">„${esc(a.text)}“</div>
+        <div class="zitat">${esc(a.antwort)}</div>
+        <div class="zeile">${kopieren(a.antwort)}${a.idee ? `<button class="b ok" data-idee="${esc(a.idee)}">💡 Als Idee merken</button>` : ""}</div>
+      </div>`).join("") || `<p class="leer">Keine neuen Kommentare gefunden (oder Zugang noch nicht eingerichtet).</p>`}`;
+  document.querySelectorAll("[data-kopie]").forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.kopie); toast("Kopiert ✓"); }
+    catch (_) { toast("Kopieren nicht möglich, bitte Text gedrückt halten.", true); }
+  });
+  document.querySelectorAll("[data-idee]").forEach(b => b.onclick = () => {
+    b.disabled = true;
+    ideenAendern(l => {
+      const id = Math.max(0, ...l.map(i => parseInt(i.id) || 0)) + 1;
+      l.push({ id: String(id), idee: b.dataset.idee, status: "Vorschlag", erstellt: new Date().toISOString().slice(0, 10), produziert: "", notiz: "Aus einem Kommentar" });
+    }, "App: Idee aus Kommentar");
+  });
+}
+
+// ---------- Statistik zeichnen ----------
+const NAMEN = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" };
+const PLATTFORMEN = [["alle", "Alle"], ["tiktok", "TikTok"], ["instagram", "Insta"], ["youtube", "YouTube"], ["nische", "🔥 Nische"], ["tests", "🧪 Tests"]];
+function nischeZeichnen(st) {
+  const liste = st.nische || [];
+  return `
+    <p class="klein">Videos aus deiner Nische, die viel besser liefen als der Durchschnitt ihres Kontos. Stand: ${esc(st.datum || "")}</p>
+    ${st.nische_muster ? `<h2>Was gerade funktioniert</h2><div class="karte">${esc(st.nische_muster)}</div>` : ""}
+    ${(st.nische_hinweise || []).map(h => `<div class="karte klein">⚠️ ${esc(h)}</div>`).join("")}
+    <h2>Ausreißer</h2>
+    ${liste.map(v => `<div class="karte">
+        <div class="schalter"><span class="klein">${esc(NAMEN[v.plattform] || v.plattform)} · ${esc(v.konto)} · ${esc(v.datum)}</span><span class="faktor">${esc(v.faktor)}x</span></div>
+        ${v.thema ? `<div style="margin-top:4px"><b>${esc(v.thema)}</b></div>` : ""}
+        ${v.hook_formel ? `<div class="klein">Hook: ${esc(v.hook_formel)}</div>` : ""}
+        ${v.warum ? `<div class="klein">${esc(v.warum)}</div>` : ""}
+        <div class="metriken">${v.aufrufe != null ? `<span>Aufrufe <b>${zahl(v.aufrufe)}</b></span>` : ""}<span>Likes <b>${zahl(v.likes)}</b></span><span>Kommentare <b>${zahl(v.kommentare)}</b></span></div>
+        <a class="klein" href="${esc(v.link)}" target="_blank" rel="noopener">Original ansehen</a>
+      </div>`).join("") || `<p class="leer">Noch keine Ausreißer. Trag unter „Mehr“ Konten aus deiner Nische ein.</p>`}`;
+}
+const DIM_NAMEN = { stil: "Bildstil", stimme: "Stimme", tempo: "Schnitt-Tempo", hook: "Hook-Art" };
+const WERT_NAMEN = { figur: "3D-Figur", neon: "Neon-Linien", karte: "Karten & Doku", schnell: "schnell (2 s)", mittel: "mittel (3 s)" };
+function testsZeichnen(st) {
+  const t = st.tests || {};
+  const werte = t.werte || {};
+  const dims = Object.keys(werte);
+  return `
+    <p class="klein">Jedes Video bekommt eine andere Mischung aus Stil, Stimme, Tempo und Hook. 1,0 = so gut wie dein Durchschnitt, 2,0 = doppelt so viele Aufrufe. Gewinner werden künftig öfter genommen. Stand: ${esc(st.datum || "")}</p>
+    ${dims.map(d => {
+      const liste = Object.entries(werte[d]).sort((a, b) => b[1].schnitt - a[1].schnitt);
+      const max = Math.max(...liste.map(([, v]) => v.schnitt), 1);
+      return `<h2>${esc(DIM_NAMEN[d] || d)}</h2><div class="karte">${liste.map(([w, v], i) => `
+        <div class="schalter"><span>${i === 0 && liste.length > 1 ? "🏆 " : ""}${esc(WERT_NAMEN[w] || w)} <span class="klein">(${v.n} Videos)</span></span><b>${String(v.schnitt).replace(".", ",")}</b></div>
+        <div class="testbalken"><div style="width:${Math.round(v.schnitt / max * 100)}%"></div></div>`).join("")}</div>`;
+    }).join("") || `<p class="leer">Noch keine Testergebnisse. Sie erscheinen, sobald die ersten Videos online sind und Zahlen haben.</p>`}
+    ${(t.videos || []).length ? `<h2>Videos im Test</h2>${t.videos.slice(-15).reverse().map(v => `<div class="karte">
+      <div class="schalter"><b>${esc(v.titel || "")}</b><span class="faktor">${String(v.score).replace(".", ",")}x</span></div>
+      <div class="klein">${Object.entries(v.variante || {}).map(([d, w]) => `${esc(DIM_NAMEN[d] || d)}: ${esc(WERT_NAMEN[w] || w)}`).join(" · ")}</div></div>`).join("")}` : ""}`;
+}
+function statistikZeichnen() {
+  const st = S.statistik;
+  const p = S.plattform;
+  if (p === "nische" || p === "tests") {
+    $("#inhalt").innerHTML = `<div class="segment">${PLATTFORMEN.map(([k, n]) => `<button data-p="${k}" class="${k === p ? "aktiv" : ""}">${n}</button>`).join("")}</div>` + (p === "nische" ? nischeZeichnen(st) : testsZeichnen(st));
+    document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { S.plattform = b.dataset.p; statistikZeichnen(); });
+    return;
+  }
+  const posts = (st.buffer || []).filter(x => p === "alle" || (x.plattform || "").toLowerCase().includes(p));
+  const summe = k => posts.reduce((s, x) => s + (Number(x.metriken?.[k]) || 0), 0);
+  const views = summe("views");
+  const analyse = p === "alle" ? st.analyse : (st.analyse_plattformen || {})[p];
+  const sortiert = [...posts].sort((a, b) => (b.datum || "").localeCompare(a.datum || ""));
+  const metrik = (m, k, name) => m?.[k] != null ? `<span>${name} <b>${zahl(m[k])}</b></span>` : "";
+  const ytExtra = p === "youtube" && (st.youtube || []).length ? `
+    <h2>YouTube Analytics (28 Tage)</h2>
+    ${st.youtube.slice(0, 10).map(v => `<div class="karte"><b>${esc(v.titel || v.video)}</b><div class="metriken">
+      <span>Aufrufe <b>${zahl(v.views)}</b></span><span>Likes <b>${zahl(v.likes)}</b></span>
+      <span>Ø gesehen <b>${zahl(v.averageViewPercentage)} %</b></span><span>Abos <b>+${zahl(v.subscribersGained)}</b></span></div></div>`).join("")}` : "";
+  $("#inhalt").innerHTML = `
+    <div class="segment">${PLATTFORMEN.map(([k, n]) => `<button data-p="${k}" class="${k === p ? "aktiv" : ""}">${n}</button>`).join("")}</div>
+    <p class="klein">Stand der Auswertung: ${esc(st.datum || "")}</p>
+    <div class="kacheln">
+      <div class="kachel"><b>${posts.length}</b><span>Videos</span></div>
+      <div class="kachel"><b>${zahl(views)}</b><span>Aufrufe</span></div>
+      <div class="kachel"><b>${posts.length ? zahl(views / posts.length) : "–"}</b><span>Ø Aufrufe</span></div>
+      <div class="kachel"><b>${zahl(summe("likes"))}</b><span>Likes</span></div>
+      <div class="kachel"><b>${zahl(summe("comments"))}</b><span>Kommentare</span></div>
+      <div class="kachel"><b>${zahl(summe("shares"))}</b><span>Geteilt</span></div>
+    </div>
+    ${analyse ? `<h2>Einschätzung der KI</h2><div class="karte">${esc(analyse)}</div>` : ""}
+    <h2>Letzte Videos</h2>
+    ${sortiert.slice(0, 30).map(x => `
+      <div class="karte">
+        <div class="klein">${esc(NAMEN[(x.plattform || "").toLowerCase()] || x.plattform)} · ${esc(x.datum)}</div>
+        <div>${esc((x.text || "").split("\n")[0].slice(0, 120))}</div>
+        <div class="metriken">${metrik(x.metriken, "views", "Aufrufe")}${metrik(x.metriken, "likes", "Likes")}${metrik(x.metriken, "comments", "Kommentare")}
+          ${metrik(x.metriken, "shares", "Geteilt")}${metrik(x.metriken, "saves", "Gespeichert")}${metrik(x.metriken, "reach", "Reichweite")}
+          ${Object.keys(x.metriken || {}).length ? "" : "<span>noch keine Zahlen</span>"}</div>
+      </div>`).join("") || `<p class="leer">Für diese Plattform gibt es noch keine Videos.</p>`}
+    ${ytExtra}`;
+  document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { S.plattform = b.dataset.p; statistikZeichnen(); });
+}
+
+// ---------- Start ----------
+document.querySelectorAll("nav button").forEach(b => (b.onclick = () => zeige(b.dataset.tab)));
+$("#neuLaden").onclick = () => (S.token ? zeige(S.tab) : anmeldeSeite());
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if (S.token && S.repo) start().catch(e => anmeldeSeite(e.status === 401 ? "Der Token ist ungültig oder abgelaufen." : "Verbindung fehlgeschlagen: " + e.message));
+else anmeldeSeite();

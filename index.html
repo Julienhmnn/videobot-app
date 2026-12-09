@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Videobot">
+<title>Videobot</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="titel">Videobot</h1>
+  <button id="neuLaden" class="icon" aria-label="Neu laden">⟳</button>
+</header>
+
+<main id="inhalt"><p class="leer">Lädt …</p></main>
+
+<nav id="tabs" hidden>
+  <button data-tab="ideen" class="aktiv"><span>💡</span>Ideen</button>
+  <button data-tab="laeufe"><span>⚙️</span>Läufe</button>
+  <button data-tab="videos"><span>🎬</span>Videos</button>
+  <button data-tab="statistik"><span>📊</span>Statistik</button>
+  <button data-tab="helfer"><span>🤖</span>Helfer</button>
+  <button data-tab="einstellungen"><span>🔧</span>Mehr</button>
+</nav>
+
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

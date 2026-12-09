@@ -234,10 +234,10 @@ const SEITEN = {
   // ----- Videos -----
   async videos() {
     let liste = [];
-    try { liste = JSON.parse((await dateiLesen("index.json", "vorschau")).text).filter(v => v.status !== "verworfen"); }
+    try { liste = JSON.parse((await dateiLesen("index.json", "vorschau")).text).filter(v => !IM_BEREIT_REITER.includes(v.status) && v.status !== "verworfen"); }
     catch (e) { if (e.status !== 404) throw e; }
     if (!liste.length) {
-      $("#inhalt").innerHTML = `<p class="leer">Noch keine Videos. Starte unter „Läufe“ ein Testvideo.</p>`;
+      $("#inhalt").innerHTML = `<p class="leer">Keine Rohschnitte, die auf dich warten. Freigegebene Videos findest du unter „Bereit“.</p>`;
       return;
     }
     const statusText = v => v.status === "rohschnitt" ? `<span class="status s-laeuft">Rohschnitt – wartet auf dich</span>`
@@ -257,7 +257,7 @@ const SEITEN = {
         <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video laden</button></div>
         ${kritik(v.kritik)}
         ${v.status === "rohschnitt" && v.projekt ? `
-          <div class="zeile"><button class="b ok" data-frei="${i}">✓ Freigeben & veröffentlichen</button></div>
+          <div class="zeile"><button class="b ok" data-frei="${i}">✓ Freigeben</button></div>
           <details><summary>✎ Änderung wünschen</summary>
             <textarea id="wunsch${i}" placeholder="z. B. Hook spannender, Szene 3 anderes Bild, schneller sprechen"></textarea>
             <div class="zeile"><button class="b" data-wunsch="${i}">Überarbeiten lassen</button></div>
@@ -276,31 +276,15 @@ const SEITEN = {
       await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs } });
       toast(text);
     };
-    document.querySelectorAll("[data-i]").forEach(btn => btn.onclick = async () => {
-      const v = liste[btn.dataset.i];
-      btn.disabled = true; btn.textContent = "Lädt …";
-      try {
-        const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=vorschau`, { roh: true });
-        const url = URL.createObjectURL(await r.blob());
-        $("#player" + btn.dataset.i).innerHTML = `<video src="${url}" controls playsinline autoplay></video>`;
-      } catch (e) { toast("Video konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "▶ Video laden"; }
-    });
-    document.querySelectorAll("[data-cover]").forEach(btn => btn.onclick = async () => {
-      const v = liste[btn.dataset.cover];
-      btn.disabled = true; btn.textContent = "Lädt …";
-      try {
-        const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.bild)}?ref=vorschau`, { roh: true });
-        const url = URL.createObjectURL(await r.blob());
-        $("#cover" + btn.dataset.cover).innerHTML = `<a href="${url}" download="${esc(v.bild)}"><img src="${url}" alt="Vorschaubild" style="width:100%;max-width:270px;border-radius:12px"></a>
-          <div class="klein">Antippen zum Speichern, z. B. für YouTube.</div>`;
-      } catch (e) { toast("Bild konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "🖼 Vorschaubild ansehen"; }
-    });
+    medienAktivieren(liste);
     document.querySelectorAll("[data-frei]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.frei];
-      if (!confirm("Video jetzt in voller Qualität rendern und (wenn Veröffentlichen an ist) am nächsten freien Tag zur besten Uhrzeit einplanen?")) return;
       b.disabled = true;
-      try { await starte("final.yml", { projekt_id: v.projekt }, "Freigegeben! Das finale Video ist in ca. 5–10 Minuten fertig."); }
-      catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
+      try {
+        await vorschauSetzen(v.datei, e => { e.status = "bereit"; e.freigegeben = new Date().toISOString(); }, `App: ${v.titel} freigegeben`);
+        b.closest(".karte").remove();
+        toast("Freigegeben! Du findest es jetzt unter „Bereit“, dort startest du das Rendern.");
+      } catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
     });
     document.querySelectorAll("[data-wunsch]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.wunsch], wunsch = $("#wunsch" + b.dataset.wunsch).value.trim();
@@ -336,6 +320,64 @@ const SEITEN = {
         b.closest(".karte").remove();
         toast(v.projekt ? "Gelöscht. Die Projektdateien entfernt der Laptop gleich." : "Gelöscht.");
       } catch (e) { toast("Löschen fehlgeschlagen: " + e.message, true); b.disabled = false; b.textContent = "✕ Verwerfen"; }
+    });
+  },
+
+  // ----- Bereit (freigegebene Videos: rendern & einplanen) -----
+  async bereit() {
+    let alle = [];
+    try { alle = JSON.parse((await dateiLesen("index.json", "vorschau")).text); }
+    catch (e) { if (e.status !== 404) throw e; }
+    await laptopLaden();
+    const liste = alle.filter(v => IM_BEREIT_REITER.includes(v.status));
+    const gruppe = st => liste.map((v, i) => [v, i]).filter(([v]) => v.status === st);
+    const karte = ([v, i]) => `
+      <div class="karte">
+        <b>${esc(v.titel)}</b>
+        ${v.serie ? `<div><span class="status s-vorschlag">📺 ${esc(v.serie)}${v.folge ? " #" + esc(v.folge) : ""}</span></div>` : ""}
+        <div class="klein" style="margin:4px 0">${v.sekunden ? zahl(v.sekunden) + " s" : ""}${v.freigegeben ? " · freigegeben " + datumDe(v.freigegeben) : ""}${v.status === "final" ? " · " + (v.hochgeladen ? "eingeplant ✓" : "nicht hochgeladen") : ""}</div>
+        ${v.bild ? `<div id="cover${i}" class="zeile"><button class="b" data-cover="${i}">🖼 Vorschaubild ansehen</button></div>` : ""}
+        <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video ansehen</button></div>
+        ${v.status === "bereit" ? `<div class="zeile"><button class="b haupt" data-render="${i}">🎬 Rendern & einplanen</button>
+          <button class="b" data-zurueck="${i}">↩ Zurück zu Videos</button></div>` : ""}
+        ${v.status === "rendert" ? `<div class="klein">Wird gerendert${v.render_start ? " seit " + datumDe(v.render_start) : ""} …</div>
+          <details><summary class="klein">Hängt es?</summary><div class="zeile"><button class="b" data-neu="${i}">↻ Zurück auf „Bereit“</button></div></details>` : ""}
+      </div>`;
+    const bereit = gruppe("bereit"), rendert = gruppe("rendert"), fertig = gruppe("final").slice(0, 10);
+    $("#inhalt").innerHTML = `
+      <h2 style="margin-top:4px">Bereit zum Rendern (${bereit.length})</h2>
+      ${bereit.length > 1 ? `<div class="zeile"><button class="b haupt" id="alleRendern">🎬 Alle ${bereit.length} rendern & einplanen</button></div>` : ""}
+      ${bereit.map(karte).join("") || `<p class="leer">Nichts zu rendern. Gib unter „Videos“ einen Rohschnitt frei.</p>`}
+      ${rendert.length ? `<h2>Wird gerendert (${rendert.length})</h2><div id="lapFortschritt">${laptopFortschritt()}</div>` + rendert.map(karte).join("") : ""}
+      ${fertig.length ? `<h2>Fertig</h2>` + fertig.map(karte).join("") : ""}
+      <p class="klein">Rendern = Video in voller Qualität bauen und (wenn Veröffentlichen an ist) am nächsten freien Tag zur besten Uhrzeit einplanen.</p>`;
+    medienAktivieren(liste);
+    const rendern = async v => {
+      if (S.laptop) await laptopAuftrag({ art: "final", projekt: v.projekt, idee: v.titel });
+      else await gh(`/repos/${S.repo}/actions/workflows/final.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: { projekt_id: v.projekt } } });
+      await vorschauSetzen(v.datei, e => { e.status = "rendert"; e.render_start = new Date().toISOString(); }, `App: ${v.titel} wird gerendert`);
+    };
+    document.querySelectorAll("[data-render]").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "Wird gestartet …";
+      try { await rendern(liste[b.dataset.render]); toast(S.laptop && !laptopOnline() ? "Gespeichert. Der Laptop rendert, sobald er online ist." : "Rendern gestartet!"); zeige("bereit"); }
+      catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; b.textContent = "🎬 Rendern & einplanen"; }
+    });
+    if ($("#alleRendern")) $("#alleRendern").onclick = async e => {
+      e.target.disabled = true;
+      try { for (const [v] of bereit) await rendern(v); toast(`${bereit.length} Videos zum Rendern geschickt.`); zeige("bereit"); }
+      catch (err) { toast("Fehler: " + err.message, true); e.target.disabled = false; }
+    };
+    document.querySelectorAll("[data-neu]").forEach(b => b.onclick = async () => {
+      const v = liste[b.dataset.neu];
+      b.disabled = true;
+      try { await vorschauSetzen(v.datei, e => { e.status = "bereit"; delete e.render_start; }, `App: ${v.titel} wieder bereit`); zeige("bereit"); }
+      catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
+    });
+    document.querySelectorAll("[data-zurueck]").forEach(b => b.onclick = async () => {
+      const v = liste[b.dataset.zurueck];
+      b.disabled = true;
+      try { await vorschauSetzen(v.datei, e => { e.status = "rohschnitt"; delete e.freigegeben; }, `App: ${v.titel} zurück zu Videos`); b.closest(".karte").remove(); toast("Liegt wieder unter „Videos“."); }
+      catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
     });
   },
 
@@ -558,6 +600,44 @@ async function laptopLaden() {
   catch (e) { S.laptop = null; }
   return S.laptop;
 }
+const IM_BEREIT_REITER = ["bereit", "rendert", "final"];
+
+// Einen Eintrag in vorschau/index.json ändern (mit Wiederholung, falls gleichzeitig jemand anderes schreibt)
+async function vorschauSetzen(datei, aenderung, nachricht) {
+  for (let versuch = 0; versuch < 3; versuch++) {
+    const d = await dateiLesen("index.json", "vorschau");
+    const alle = JSON.parse(d.text);
+    const e = alle.find(x => x.datei === datei);
+    if (!e) throw new Error("Video nicht mehr in der Liste");
+    aenderung(e);
+    try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, nachricht, "vorschau"); return; }
+    catch (err) { if ((err.status !== 409 && err.status !== 422) || versuch === 2) throw err; }
+  }
+}
+
+// „Video ansehen“ und „Vorschaubild“ für eine Liste aktivieren
+function medienAktivieren(liste) {
+  document.querySelectorAll("[data-i]").forEach(btn => btn.onclick = async () => {
+    const v = liste[btn.dataset.i];
+    btn.disabled = true; btn.textContent = "Lädt …";
+    try {
+      const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=vorschau`, { roh: true });
+      const url = URL.createObjectURL(await r.blob());
+      $("#player" + btn.dataset.i).innerHTML = `<video src="${url}" controls playsinline autoplay></video>`;
+    } catch (e) { toast("Video konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "▶ Video laden"; }
+  });
+  document.querySelectorAll("[data-cover]").forEach(btn => btn.onclick = async () => {
+    const v = liste[btn.dataset.cover];
+    btn.disabled = true; btn.textContent = "Lädt …";
+    try {
+      const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.bild)}?ref=vorschau`, { roh: true });
+      const url = URL.createObjectURL(await r.blob());
+      $("#cover" + btn.dataset.cover).innerHTML = `<a href="${url}" download="${esc(v.bild)}"><img src="${url}" alt="Vorschaubild" style="width:100%;max-width:270px;border-radius:12px"></a>
+        <div class="klein">Antippen zum Speichern, z. B. für YouTube.</div>`;
+    } catch (e) { toast("Bild konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "🖼 Vorschaubild ansehen"; }
+  });
+}
+
 function laptopFortschritt() {
   const l = S.laptop;
   if (!l || !laptopOnline() || l.status !== "arbeitet") return "";
@@ -579,7 +659,7 @@ function laptopFortschritt() {
 }
 // Fortschritt live nachladen, solange „Läufe“ offen ist (nur der Fortschritt-Block wird neu gezeichnet)
 setInterval(async () => {
-  if (S.tab !== "laeufe" || document.hidden || !$("#lapFortschritt")) return;
+  if (!["laeufe", "bereit"].includes(S.tab) || document.hidden || !$("#lapFortschritt")) return;
   try { await laptopLaden(); const el = $("#lapFortschritt"); if (el) el.innerHTML = laptopFortschritt(); } catch (e) { /* egal */ }
 }, 30000);
 function laptopOnline() {

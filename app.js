@@ -244,6 +244,7 @@ const SEITEN = {
       : v.status === "final" ? `<span class="status s-freigegeben">${v.hochgeladen ? "fertig & eingeplant" : "fertig (nicht hochgeladen)"}</span>`
       : `<span class="status s-produziert">${v.idee_id === "test" ? "Testvideo" : v.hochgeladen ? "eingeplant" : "nicht hochgeladen"}</span>`;
     const kritik = k => k && k.punkte ? `<details><summary>Kritiker-Agent: ${esc(k.punkte)}/10 ${k.genehmigt === true ? "✅ genehmigt" : k.genehmigt === false ? "⚠️ nicht genehmigt (braucht mehr als " + esc(k.ziel || 8) + ")" : ""}</summary>
+        ${k.kriterien && Object.keys(k.kriterien).length ? `<div class="klein">${Object.entries(k.kriterien).map(([n, v]) => `${esc(n)}: <b>${esc(v && v.note != null ? v.note : v)}</b>`).join(" · ")}</div>` : ""}
         ${(k.staerken || []).length ? `<div class="klein">👍 ${k.staerken.map(esc).join(" · ")}</div>` : ""}
         ${(k.verbesserungen || []).length ? `<div class="klein">🔧 ${k.verbesserungen.map(esc).join(" · ")}</div>` : ""}</details>` : "";
     $("#inhalt").innerHTML = liste.map((v, i) => `

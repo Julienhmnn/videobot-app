@@ -180,7 +180,7 @@ const SEITEN = {
     $("#inhalt").innerHTML = `
       <div class="karte">
         <div class="schalter"><b>💻 Laptop</b>${lapStatus}</div>
-        ${S.laptop && S.laptop.aktuell && laptopOnline() ? `<div class="klein">Gerade: ${esc(S.laptop.aktuell)}</div>` : ""}
+        <div id="lapFortschritt">${laptopFortschritt()}</div>
         <div class="klein" style="margin:6px 0">Der Laptop baut die animierten Rohschnitte im Hintergrund. Starte dort „Videobot starten“. Aufträge warten, bis er online ist.</div>
         <label>Wie viele freigegebene Ideen? (${freigegeben} bereit)</label>
         <select id="lapAnzahl">${[1, 2, 3, 5].map(n => `<option>${n}</option>`).join("")}</select>
@@ -520,6 +520,30 @@ async function laptopLaden() {
   catch (e) { S.laptop = null; }
   return S.laptop;
 }
+function laptopFortschritt() {
+  const l = S.laptop;
+  if (!l || !laptopOnline() || l.status !== "arbeitet") return "";
+  const f = l.fortschritt || {};
+  const minuten = l.start ? Math.max(0, Math.round((Date.now() - new Date(l.start).getTime()) / 60000)) : null;
+  if (!f.titel) return `<div class="klein">Gerade: ${esc(l.aktuell || "Auftrag")}${minuten !== null ? ` · seit ${minuten} Min.` : ""}</div>
+    <div class="balken"><div style="width:3%"></div></div><div class="klein">Startet … (Programme werden geladen)</div>`;
+  const p = Math.max(0, Math.min(100, Number(f.prozent) || 0));
+  const von = Number(f.von) || 1, nr = Number(f.nr) || 1;
+  const gesamt = Math.round(((nr - 1) + p / 100) / von * 100);
+  return `<div class="fortschritt">
+      <div class="klein">${von > 1 ? `Video ${nr} von ${von}` : "Video"}${minuten !== null ? ` · läuft seit ${minuten} Min.` : ""}</div>
+      <div style="margin:2px 0 4px"><b>${esc(f.titel)}</b></div>
+      <div class="balken"><div style="width:${p}%"></div></div>
+      <div class="schalter klein"><span>${esc(f.text || "")}${f.detail ? " · " + esc(f.detail) : ""}</span><span>${p} %</span></div>
+      ${von > 1 ? `<div class="klein" style="margin-top:6px">Gesamt</div><div class="balken klein-balken"><div style="width:${gesamt}%"></div></div>` : ""}
+      <div class="klein" style="opacity:.7">Aktualisiert ${datumDe(l.zeit)}</div>
+    </div>`;
+}
+// Fortschritt live nachladen, solange „Läufe“ offen ist (nur der Fortschritt-Block wird neu gezeichnet)
+setInterval(async () => {
+  if (S.tab !== "laeufe" || document.hidden || !$("#lapFortschritt")) return;
+  try { await laptopLaden(); const el = $("#lapFortschritt"); if (el) el.innerHTML = laptopFortschritt(); } catch (e) { /* egal */ }
+}, 30000);
 function laptopOnline() {
   return S.laptop && (Date.now() - new Date(S.laptop.zeit).getTime()) < 12 * 60 * 1000;
 }

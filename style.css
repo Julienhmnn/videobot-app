@@ -50,3 +50,9 @@ details summary{cursor:pointer;color:var(--blau);font-size:14px;margin-top:8px}
 
 .testbalken { height: 8px; border-radius: 4px; background: var(--rand); margin: 4px 0 10px; overflow: hidden; }
 .testbalken div { height: 100%; background: var(--akzent); border-radius: 4px; }
+
+/* Fortschrittsbalken (Laptop) */
+.fortschritt { margin: 8px 0; }
+.balken { height: 12px; border-radius: 6px; background: rgba(127,127,127,.25); overflow: hidden; margin: 4px 0; }
+.balken > div { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #4f8cff, #36c98b); transition: width .6s ease; }
+.balken.klein-balken { height: 6px; }

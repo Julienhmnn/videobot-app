@@ -240,6 +240,15 @@ const SEITEN = {
       $("#inhalt").innerHTML = `<p class="leer">Keine Rohschnitte, die auf dich warten. Freigegebene Videos findest du unter „Bereit“.</p>`;
       return;
     }
+    await laptopLaden();
+    // laufende/wartende „Auf neuesten Stand“-Aufträge, damit der Knopf nicht doppelt gedrückt wird
+    const frischt = new Set();
+    try { JSON.parse((await dateiLesen("auftraege.json", "auftraege")).text).filter(a => a.art === "auffrischen" && ["neu", "laeuft"].includes(a.status)).forEach(a => frischt.add(a.projekt)); } catch (e) { /* noch keine */ }
+    const kannFrischen = v => S.laptop && v.status === "rohschnitt" && v.projekt;
+    const frischKnopf = (v, i) => !kannFrischen(v) ? ""
+      : frischt.has(v.projekt) ? `<div class="zeile"><button class="b" disabled>⏳ Wird auf den neuesten Stand gebracht …</button></div>`
+      : `<div class="zeile"><button class="b" data-frisch="${i}">🔄 Auf neuesten Stand bringen</button></div>`;
+    const offen = liste.filter(v => kannFrischen(v) && !frischt.has(v.projekt));
     const statusText = v => v.status === "rohschnitt" ? `<span class="status s-laeuft">Rohschnitt – wartet auf dich</span>`
       : v.status === "final" ? `<span class="status s-freigegeben">${v.hochgeladen ? "fertig & eingeplant" : "fertig (nicht hochgeladen)"}</span>`
       : `<span class="status s-produziert">${v.idee_id === "test" ? "Testvideo" : v.hochgeladen ? "eingeplant" : "nicht hochgeladen"}</span>`;
@@ -247,13 +256,15 @@ const SEITEN = {
         ${k.kriterien && Object.keys(k.kriterien).length ? `<div class="klein">${Object.entries(k.kriterien).map(([n, v]) => `${esc(n)}: <b>${esc(v && v.note != null ? v.note : v)}</b>`).join(" · ")}</div>` : ""}
         ${(k.staerken || []).length ? `<div class="klein">👍 ${k.staerken.map(esc).join(" · ")}</div>` : ""}
         ${(k.verbesserungen || []).length ? `<div class="klein">🔧 ${k.verbesserungen.map(esc).join(" · ")}</div>` : ""}</details>` : "";
-    $("#inhalt").innerHTML = liste.map((v, i) => `
+    $("#inhalt").innerHTML = (offen.length > 1 ? `<div class="karte"><div class="klein">Ältere Rohschnitte mit dem aktuellen Bot kurz überarbeiten und neu rendern lassen (alte Effekte und Stile fliegen raus, der Sprechtext bleibt).</div>
+        <div class="zeile"><button class="b ok" id="alleFrisch">🔄 Alle auf neuesten Stand bringen (${offen.length})</button></div></div>` : "") + liste.map((v, i) => `
       <div class="karte">
         <b>${esc(v.titel)}</b>
         ${v.serie ? `<div><span class="status s-vorschlag">📺 ${esc(v.serie)}${v.folge ? " #" + esc(v.folge) : ""}</span></div>` : ""}
         ${v.bild ? `<div id="cover${i}" class="zeile"><button class="b" data-cover="${i}">🖼 Vorschaubild ansehen</button></div>` : ""}
         <div class="klein" style="margin:4px 0">${esc(v.datum)} · ${v.sekunden ? zahl(v.sekunden) + " s" : ""} · ${statusText(v)}</div>
-        ${v.wunsch ? `<div class="klein">Dein letzter Wunsch: „${esc(v.wunsch)}“</div>` : ""}
+        ${v.aufgefrischt ? `<div class="klein">🔄 Auf neuesten Stand gebracht am ${esc(v.aufgefrischt.split("-").reverse().join("."))}</div>` : ""}
+        ${v.wunsch && !v.wunsch.startsWith("auffrischen:") ? `<div class="klein">Dein letzter Wunsch: „${esc(v.wunsch)}“</div>` : ""}
         <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video laden</button></div>
         ${kritik(v.kritik)}
         ${v.status === "rohschnitt" && v.projekt ? `
@@ -262,10 +273,10 @@ const SEITEN = {
             <textarea id="wunsch${i}" placeholder="z. B. Hook spannender, Szene 3 anderes Bild, schneller sprechen"></textarea>
             <div class="zeile"><button class="b" data-wunsch="${i}">Überarbeiten lassen</button></div>
           </details>` : ""}
+        ${frischKnopf(v, i)}
         <div class="zeile"><button class="b nein" data-weg="${i}">✕ ${v.status === "rohschnitt" ? "Verwerfen" : "Löschen"}</button></div>
         <details><summary>Sprechtext anzeigen</summary><p class="klein">${esc(v.text)}</p></details>
       </div>`).join("");
-    await laptopLaden();
     const starte = async (datei, inputs, text) => {
       if (S.laptop) {  // Laptop ist eingerichtet: dort rendern (mit echten Animationen)
         const a = datei === "final.yml" ? { art: "final", projekt: inputs.projekt_id }
@@ -286,6 +297,26 @@ const SEITEN = {
         toast("Freigegeben! Du findest es jetzt unter „Bereit“, dort startest du das Rendern.");
       } catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
     });
+    const frischAuftrag = v => ({ art: "auffrischen", projekt: v.projekt, idee: v.titel, wunsch: "auffrischen:" + v.projekt });
+    const frischHinweis = () => laptopOnline() ? "Der Laptop bringt es auf den neuesten Stand. Das neue Video erscheint hier in ca. 10 Minuten."
+      : "Gespeichert. Der Laptop erledigt das, sobald er online ist.";
+    document.querySelectorAll("[data-frisch]").forEach(b => b.onclick = async () => {
+      const v = liste[b.dataset.frisch];
+      b.disabled = true;
+      try { await laptopAuftrag(frischAuftrag(v)); b.textContent = "⏳ Wird auf den neuesten Stand gebracht …"; toast(frischHinweis()); }
+      catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
+    });
+    const alle = $("#alleFrisch");
+    if (alle) alle.onclick = async () => {
+      if (!confirm(`${offen.length} Rohschnitte auf den neuesten Stand bringen?\n\nDer Laptop überarbeitet sie nacheinander kurz und rendert sie neu (je ca. 10 Minuten).`)) return;
+      alle.disabled = true;
+      try {
+        await laptopAuftrag(offen.map(frischAuftrag));
+        document.querySelectorAll("[data-frisch]").forEach(b => { b.disabled = true; b.textContent = "⏳ Wird auf den neuesten Stand gebracht …"; });
+        alle.textContent = "⏳ Alle in der Warteschlange";
+        toast(laptopOnline() ? `${offen.length} Aufträge sind beim Laptop.` : "Gespeichert. Der Laptop erledigt das, sobald er online ist.");
+      } catch (e) { toast("Fehler: " + e.message, true); alle.disabled = false; }
+    };
     document.querySelectorAll("[data-wunsch]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.wunsch], wunsch = $("#wunsch" + b.dataset.wunsch).value.trim();
       if (!wunsch) return toast("Bitte schreib kurz, was anders werden soll.", true);
@@ -673,18 +704,19 @@ setInterval(async () => {
 function laptopOnline() {
   return S.laptop && (Date.now() - new Date(S.laptop.zeit).getTime()) < 12 * 60 * 1000;
 }
-async function laptopAuftrag(auftrag) {
+async function laptopAuftrag(auftrag) {  // ein Auftrag oder eine Liste (wird in einem Rutsch gespeichert)
+  const neue = Array.isArray(auftrag) ? auftrag : [auftrag];
   for (let versuch = 0; versuch < 3; versuch++) {
     let liste = [], sha;
     try { const d = await dateiLesen("auftraege.json", "auftraege"); liste = JSON.parse(d.text); sha = d.sha; }
     catch (e) { if (e.status === 404) throw new Error("Der Laptop-Wächter wurde noch nie gestartet."); throw e; }
-    liste.push({ id: Date.now().toString(36), status: "neu", erstellt: new Date().toISOString(), ...auftrag });
-    liste = liste.slice(-30);
-    try { await dateiSchreiben("auftraege.json", JSON.stringify(liste, null, 2), sha, `App: Auftrag ${auftrag.art}`, "auftraege"); return; }
+    neue.forEach((a, n) => liste.push({ id: Date.now().toString(36) + (n ? "-" + n : ""), status: "neu", erstellt: new Date().toISOString(), ...a }));
+    liste = liste.slice(-Math.max(30, neue.length + 10));
+    try { await dateiSchreiben("auftraege.json", JSON.stringify(liste, null, 2), sha, `App: Auftrag ${neue[0].art}${neue.length > 1 ? " ×" + neue.length : ""}`, "auftraege"); return; }
     catch (e) { if ((e.status !== 409 && e.status !== 422) || versuch === 2) throw e; }
   }
 }
-const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", stile_loeschen: "Neon/Karte löschen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung" };
+const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", stile_loeschen: "Neon/Karte löschen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung", auffrischen: "Auf neuesten Stand" };
 
 // ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
 async function auswertungLaden() {

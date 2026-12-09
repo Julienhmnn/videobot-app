@@ -821,6 +821,30 @@ function statistikZeichnen() {
 
 // ---------- Start ----------
 document.querySelectorAll("nav button").forEach(b => (b.onclick = () => zeige(b.dataset.tab)));
+
+// Wischen nach links/rechts wechselt den Reiter
+(() => {
+  let x0 = null, y0 = 0, t0 = 0;
+  const ignorieren = el => el.closest("input, textarea, select, video, .segment, [data-kein-wischen]");
+  document.addEventListener("touchstart", e => {
+    if (e.touches.length !== 1 || $("#tabs").hidden || ignorieren(e.target)) { x0 = null; return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
+  }, { passive: true });
+  document.addEventListener("touchend", e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || Date.now() - t0 > 700) return;
+    const tabs = [...document.querySelectorAll("nav button")].map(b => b.dataset.tab);
+    const neu = tabs[tabs.indexOf(S.tab) + (dx < 0 ? 1 : -1)];
+    if (!neu) return;
+    const m = $("main");
+    m.classList.remove("rein-links", "rein-rechts"); void m.offsetWidth;
+    m.classList.add(dx < 0 ? "rein-links" : "rein-rechts");
+    zeige(neu);
+    document.querySelector(`nav button[data-tab="${neu}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, { passive: true });
+})();
 $("#neuLaden").onclick = () => (S.token ? zeige(S.tab) : anmeldeSeite());
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 if (S.token && S.repo) start().catch(e => anmeldeSeite(e.status === 401 ? "Der Token ist ungültig oder abgelaufen." : "Verbindung fehlgeschlagen: " + e.message));

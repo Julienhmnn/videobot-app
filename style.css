@@ -4,11 +4,23 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-
 header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:var(--bg);border-bottom:1px solid var(--rand)}
 h1{font-size:20px;margin:0}
 h2{font-size:17px;margin:22px 0 8px;color:var(--grau);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-main{padding:12px 14px calc(env(safe-area-inset-bottom) + 90px)}
-nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#15171d;border-top:1px solid var(--rand);padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;background:none;border:0;color:var(--grau);padding:8px 0 10px;font-size:10.5px;display:flex;flex-direction:column;align-items:center;gap:2px}
-nav button span{font-size:20px}
-nav button.aktiv{color:var(--akzent)}
+main{padding:12px 14px calc(env(safe-area-inset-bottom) + 100px)}
+nav{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:10;display:flex;gap:4px;padding:6px;
+  border-radius:22px;background:rgba(30,34,44,.55);border:1px solid rgba(255,255,255,.12);
+  -webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);
+  box-shadow:0 8px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08)}
+nav button{flex:1;min-width:0;color:var(--grau);padding:6px 0 5px;font-size:10px;display:flex;flex-direction:column;align-items:center;gap:1px;
+  border-radius:15px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07);
+  transition:background .2s,color .2s,transform .15s,box-shadow .2s;white-space:nowrap;overflow:hidden}
+nav button span{font-size:19px}
+nav button:active{transform:scale(.94)}
+nav button.aktiv{color:var(--akzent);background:rgba(255,210,63,.16);border-color:rgba(255,210,63,.45);
+  box-shadow:0 0 14px rgba(255,210,63,.18),inset 0 1px 0 rgba(255,255,255,.12)}
+main{touch-action:pan-y}
+main.rein-links{animation:reinLinks .22s ease-out}
+main.rein-rechts{animation:reinRechts .22s ease-out}
+@keyframes reinLinks{from{opacity:.3;transform:translateX(40px)}to{opacity:1;transform:none}}
+@keyframes reinRechts{from{opacity:.3;transform:translateX(-40px)}to{opacity:1;transform:none}}
 .karte{background:var(--karte);border:1px solid var(--rand);border-radius:14px;padding:14px;margin:10px 0}
 .klein{font-size:13px;color:var(--grau)}
 .leer{color:var(--grau);text-align:center;padding:30px 10px}

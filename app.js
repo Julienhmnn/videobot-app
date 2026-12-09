@@ -243,7 +243,7 @@ const SEITEN = {
     const statusText = v => v.status === "rohschnitt" ? `<span class="status s-laeuft">Rohschnitt – wartet auf dich</span>`
       : v.status === "final" ? `<span class="status s-freigegeben">${v.hochgeladen ? "fertig & eingeplant" : "fertig (nicht hochgeladen)"}</span>`
       : `<span class="status s-produziert">${v.idee_id === "test" ? "Testvideo" : v.hochgeladen ? "eingeplant" : "nicht hochgeladen"}</span>`;
-    const kritik = k => k && k.punkte ? `<details><summary>Kritiker-Agent: ${esc(k.punkte)}/10</summary>
+    const kritik = k => k && k.punkte ? `<details><summary>Kritiker-Agent: ${esc(k.punkte)}/10 ${k.genehmigt === true ? "✅ genehmigt" : k.genehmigt === false ? "⚠️ nicht genehmigt (braucht mehr als " + esc(k.ziel || 8) + ")" : ""}</summary>
         ${(k.staerken || []).length ? `<div class="klein">👍 ${k.staerken.map(esc).join(" · ")}</div>` : ""}
         ${(k.verbesserungen || []).length ? `<div class="klein">🔧 ${k.verbesserungen.map(esc).join(" · ")}</div>` : ""}</details>` : "";
     $("#inhalt").innerHTML = liste.map((v, i) => `
@@ -259,7 +259,7 @@ const SEITEN = {
             <textarea id="wunsch${i}" placeholder="z. B. Hook spannender, Szene 3 anderes Bild, schneller sprechen"></textarea>
             <div class="zeile"><button class="b" data-wunsch="${i}">Überarbeiten lassen</button></div>
           </details>` : ""}
-        <div class="zeile"><button class="b nein" data-weg="${i}">✕ ${v.status === "rohschnitt" ? "Verwerfen" : "Aus der Liste entfernen"}</button></div>
+        <div class="zeile"><button class="b nein" data-weg="${i}">✕ ${v.status === "rohschnitt" ? "Verwerfen" : "Löschen"}</button></div>
         <details><summary>Sprechtext anzeigen</summary><p class="klein">${esc(v.text)}</p></details>
       </div>`).join("");
     await laptopLaden();
@@ -299,22 +299,30 @@ const SEITEN = {
     document.querySelectorAll("[data-weg]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.weg];
       const istIdee = /^\d+$/.test(v.idee_id) && v.status === "rohschnitt";
-      if (!confirm(istIdee ? "Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt." : "Dieses Video aus der Liste entfernen? (Bereits eingeplante Posts bleiben eingeplant.)")) return;
-      b.disabled = true; b.textContent = "Wird verworfen …";
+      if (!confirm((istIdee ? "Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt.\n\n" : "Dieses Video endgültig löschen?\n\n")
+        + "Video, Bilder, Stimme und Projektdateien werden komplett gelöscht (App, GitHub und Laptop)."
+        + (v.hochgeladen ? "\nAchtung: Bei Buffer schon eingeplante Posts bleiben dort eingeplant." : ""))) return;
+      b.disabled = true; b.textContent = "Wird gelöscht …";
       try {
-        // in der Vorschau-Liste als verworfen markieren, damit es aus der App verschwindet
+        // 1. aus der Vorschau-Liste entfernen
         for (let versuch = 0; versuch < 3; versuch++) {
           const d = await dateiLesen("index.json", "vorschau");
-          const alle = JSON.parse(d.text);
-          const e = alle.find(x => x.datei === v.datei);
-          if (e) e.status = "verworfen";
-          try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, `App: ${v.titel} verworfen`, "vorschau"); break; }
+          // nur ein kleiner Merker bleibt (ohne Video), damit der Laptop es nicht wieder hochlädt
+          const alle = JSON.parse(d.text).map(x => x.datei === v.datei ? { datei: x.datei, projekt: x.projekt, datum: x.datum, status: "verworfen" } : x);
+          try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, `App: ${v.titel} gelöscht`, "vorschau"); break; }
           catch (err) { if ((err.status !== 409 && err.status !== 422) || versuch === 2) throw err; }
         }
-        if (istIdee) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen"; } }, `App: Rohschnitt ${v.idee_id} verworfen`);
+        // 2. die Videodatei selbst löschen
+        try {
+          const f = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=vorschau`);
+          await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}`, { methode: "DELETE", body: { message: `App: ${v.datei} gelöscht`, sha: f.sha, branch: "vorschau" } });
+        } catch (err) { if (err.status !== 404) console.warn(err); }
+        // 3. Projektdateien (GitHub-Branch "projekte" und Laptop) löscht der Laptop
+        if (v.projekt) { try { await laptopAuftrag({ art: "loeschen", projekt: v.projekt, idee: v.titel }); } catch (err) { console.warn(err); } }
+        if (istIdee) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen und gelöscht"; } }, `App: Rohschnitt ${v.idee_id} verworfen`);
         b.closest(".karte").remove();
-        toast(istIdee ? "Verworfen, die Idee ist abgelehnt." : "Aus der Liste entfernt.");
-      } catch (e) { toast("Verwerfen fehlgeschlagen: " + e.message, true); b.disabled = false; b.textContent = "✕ Verwerfen"; }
+        toast(v.projekt ? "Gelöscht. Die Projektdateien entfernt der Laptop gleich." : "Gelöscht.");
+      } catch (e) { toast("Löschen fehlgeschlagen: " + e.message, true); b.disabled = false; b.textContent = "✕ Verwerfen"; }
     });
   },
 
@@ -558,7 +566,7 @@ async function laptopAuftrag(auftrag) {
     catch (e) { if ((e.status !== 409 && e.status !== 422) || versuch === 2) throw e; }
   }
 }
-const AUFTRAG_NAMEN = { rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung" };
+const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung" };
 
 // ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
 async function auswertungLaden() {

@@ -329,7 +329,13 @@ const SEITEN = {
     try { alle = JSON.parse((await dateiLesen("index.json", "vorschau")).text); }
     catch (e) { if (e.status !== 404) throw e; }
     await laptopLaden();
-    const liste = alle.filter(v => IM_BEREIT_REITER.includes(v.status));
+    // Laptop-Aufträge mitlesen: hat ein Video schon einen Render-Auftrag, gehört es nach „Wird gerendert“
+    let auftraege = [];
+    try { auftraege = JSON.parse((await dateiLesen("auftraege.json", "auftraege")).text); } catch (e) { /* noch keine */ }
+    const renderAuftrag = {};
+    for (const a of auftraege) if (a.art === "final" && a.projekt && ["neu", "laeuft"].includes(a.status)) renderAuftrag[a.projekt] = a;
+    const liste = alle.filter(v => IM_BEREIT_REITER.includes(v.status)).map(v =>
+      v.status === "bereit" && renderAuftrag[v.projekt] ? { ...v, status: "rendert", render_start: v.render_start || renderAuftrag[v.projekt].erstellt } : v);
     const gruppe = st => liste.map((v, i) => [v, i]).filter(([v]) => v.status === st);
     const karte = ([v, i]) => `
       <div class="karte">
@@ -340,19 +346,21 @@ const SEITEN = {
         <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video ansehen</button></div>
         ${v.status === "bereit" ? `<div class="zeile"><button class="b haupt" data-render="${i}">🎬 Rendern & einplanen</button>
           <button class="b" data-zurueck="${i}">↩ Zurück zu Videos</button></div>` : ""}
-        ${v.status === "rendert" ? `<div class="klein">Wird gerendert${v.render_start ? " seit " + datumDe(v.render_start) : ""} …</div>
-          <details><summary class="klein">Hängt es?</summary><div class="zeile"><button class="b" data-neu="${i}">↻ Zurück auf „Bereit“</button></div></details>` : ""}
+        ${v.status === "rendert" ? `<div class="klein"><span class="status ${renderAuftrag[v.projekt]?.status === "neu" ? "s-produziert\">⏳ wartet auf den Laptop" : "s-laeuft\">🎬 wird gerendert"}</span>${v.render_start ? " · seit " + datumDe(v.render_start) : ""}</div>
+          ${renderAuftrag[v.projekt] ? "" : `<details><summary class="klein">Hängt es?</summary><div class="zeile"><button class="b" data-neu="${i}">↻ Zurück auf „Bereit“</button></div></details>`}` : ""}
       </div>`;
     const bereit = gruppe("bereit"), rendert = gruppe("rendert"), fertig = gruppe("final").slice(0, 10);
     $("#inhalt").innerHTML = `
       <h2 style="margin-top:4px">Bereit zum Rendern (${bereit.length})</h2>
       ${bereit.length > 1 ? `<div class="zeile"><button class="b haupt" id="alleRendern">🎬 Alle ${bereit.length} rendern & einplanen</button></div>` : ""}
       ${bereit.map(karte).join("") || `<p class="leer">Nichts zu rendern. Gib unter „Videos“ einen Rohschnitt frei.</p>`}
-      ${rendert.length ? `<h2>Wird gerendert (${rendert.length})</h2><div id="lapFortschritt">${laptopFortschritt()}</div>` + rendert.map(karte).join("") : ""}
+      <h2>Wird gerendert (${rendert.length})</h2>
+      ${rendert.length ? `<div id="lapFortschritt">${(S.laptop?.aktuell || "").startsWith("Finales") ? laptopFortschritt() : ""}</div>` + rendert.map(karte).join("") : `<p class="leer">Gerade wird nichts gerendert.</p>`}
       ${fertig.length ? `<h2>Fertig</h2>` + fertig.map(karte).join("") : ""}
       <p class="klein">Rendern = Video in voller Qualität bauen und (wenn Veröffentlichen an ist) am nächsten freien Tag zur besten Uhrzeit einplanen.</p>`;
     medienAktivieren(liste);
     const rendern = async v => {
+      if (renderAuftrag[v.projekt]) return;  // hat schon einen Render-Auftrag
       if (S.laptop) await laptopAuftrag({ art: "final", projekt: v.projekt, idee: v.titel });
       else await gh(`/repos/${S.repo}/actions/workflows/final.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: { projekt_id: v.projekt } } });
       await vorschauSetzen(v.datei, e => { e.status = "rendert"; e.render_start = new Date().toISOString(); }, `App: ${v.titel} wird gerendert`);
@@ -660,7 +668,7 @@ function laptopFortschritt() {
 // Fortschritt live nachladen, solange „Läufe“ offen ist (nur der Fortschritt-Block wird neu gezeichnet)
 setInterval(async () => {
   if (!["laeufe", "bereit"].includes(S.tab) || document.hidden || !$("#lapFortschritt")) return;
-  try { await laptopLaden(); const el = $("#lapFortschritt"); if (el) el.innerHTML = laptopFortschritt(); } catch (e) { /* egal */ }
+  try { await laptopLaden(); const el = $("#lapFortschritt"); if (el) el.innerHTML = S.tab === "bereit" && !(S.laptop?.aktuell || "").startsWith("Finales") ? "" : laptopFortschritt(); } catch (e) { /* egal */ }
 }, 30000);
 function laptopOnline() {
   return S.laptop && (Date.now() - new Date(S.laptop.zeit).getTime()) < 12 * 60 * 1000;

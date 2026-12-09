@@ -1,5 +1,5 @@
 // Speichert nur die App-Dateien zwischen, nie Daten von GitHub.
-const CACHE = "videobot-v7";
+const CACHE = "videobot-v8";
 const DATEIEN = ["./", "index.html", "app.js", "style.css", "manifest.json", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(DATEIEN)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

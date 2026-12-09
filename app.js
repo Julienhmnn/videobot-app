@@ -258,8 +258,8 @@ const SEITEN = {
           <details><summary>✎ Änderung wünschen</summary>
             <textarea id="wunsch${i}" placeholder="z. B. Hook spannender, Szene 3 anderes Bild, schneller sprechen"></textarea>
             <div class="zeile"><button class="b" data-wunsch="${i}">Überarbeiten lassen</button></div>
-          </details>
-          <div class="zeile"><button class="b nein" data-weg="${i}">✕ Verwerfen</button></div>` : ""}
+          </details>` : ""}
+        <div class="zeile"><button class="b nein" data-weg="${i}">✕ ${v.status === "rohschnitt" ? "Verwerfen" : "Aus der Liste entfernen"}</button></div>
         <details><summary>Sprechtext anzeigen</summary><p class="klein">${esc(v.text)}</p></details>
       </div>`).join("");
     await laptopLaden();
@@ -298,8 +298,8 @@ const SEITEN = {
     });
     document.querySelectorAll("[data-weg]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.weg];
-      const istIdee = /^\d+$/.test(v.idee_id);
-      if (!confirm(istIdee ? "Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt." : "Dieses Testvideo verwerfen?")) return;
+      const istIdee = /^\d+$/.test(v.idee_id) && v.status === "rohschnitt";
+      if (!confirm(istIdee ? "Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt." : "Dieses Video aus der Liste entfernen? (Bereits eingeplante Posts bleiben eingeplant.)")) return;
       b.disabled = true; b.textContent = "Wird verworfen …";
       try {
         // in der Vorschau-Liste als verworfen markieren, damit es aus der App verschwindet
@@ -309,11 +309,11 @@ const SEITEN = {
           const e = alle.find(x => x.datei === v.datei);
           if (e) e.status = "verworfen";
           try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, `App: ${v.titel} verworfen`, "vorschau"); break; }
-          catch (err) { if (err.status !== 409 && err.status !== 422 || versuch === 2) throw err; }
+          catch (err) { if ((err.status !== 409 && err.status !== 422) || versuch === 2) throw err; }
         }
         if (istIdee) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen"; } }, `App: Rohschnitt ${v.idee_id} verworfen`);
         b.closest(".karte").remove();
-        toast(istIdee ? "Verworfen, die Idee ist abgelehnt." : "Testvideo verworfen.");
+        toast(istIdee ? "Verworfen, die Idee ist abgelehnt." : "Aus der Liste entfernt.");
       } catch (e) { toast("Verwerfen fehlgeschlagen: " + e.message, true); b.disabled = false; b.textContent = "✕ Verwerfen"; }
     });
   },

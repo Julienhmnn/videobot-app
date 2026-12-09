@@ -169,9 +169,31 @@ const SEITEN = {
         <div class="klein">${datumDe(r.created_at)} · ${r.event === "schedule" ? "automatisch" : "von Hand"}</div>
         <a class="klein" href="${esc(r.html_url)}" target="_blank" rel="noopener">Details auf GitHub</a></div>`;
     };
+    await laptopLaden();
+    let auftraege = [];
+    try { auftraege = JSON.parse((await dateiLesen("auftraege.json", "auftraege")).text).slice(-5).reverse(); } catch (e) { /* noch keine */ }
+    const freigegeben = (S.ideen || []).filter(i => i.status.toLowerCase() === "freigegeben").length;
+    const lapStatus = !S.laptop ? `<span class="status s-produziert">noch nie gestartet</span>`
+      : laptopOnline() ? `<span class="status s-freigegeben">${S.laptop.status === "arbeitet" ? "arbeitet …" : "online"}</span>`
+      : `<span class="status s-fehler">offline</span>`;
+    const aStatus = { neu: ["produziert", "wartet"], laeuft: ["laeuft", "läuft …"], fertig: ["freigegeben", "fertig ✓"], fehler: ["fehler", "Fehler ✕"] };
     $("#inhalt").innerHTML = `
       <div class="karte">
-        <button class="b haupt" id="jetztVideo">▶ Jetzt ein Video erstellen</button>
+        <div class="schalter"><b>💻 Laptop</b>${lapStatus}</div>
+        ${S.laptop && S.laptop.aktuell && laptopOnline() ? `<div class="klein">Gerade: ${esc(S.laptop.aktuell)}</div>` : ""}
+        <div class="klein" style="margin:6px 0">Der Laptop baut die animierten Rohschnitte im Hintergrund. Starte dort „Videobot starten“. Aufträge warten, bis er online ist.</div>
+        <label>Wie viele freigegebene Ideen? (${freigegeben} bereit)</label>
+        <select id="lapAnzahl">${[1, 2, 3, 5].map(n => `<option>${n}</option>`).join("")}</select>
+        <div class="zeile"><button class="b haupt" id="lapStart">▶ Auf dem Laptop vorproduzieren</button></div>
+        <details><summary>Testvideo mit eigener Idee (Laptop)</summary>
+          <input id="lapTestIdee" placeholder="z. B. Warum ist der Himmel blau?">
+          <div class="zeile"><button class="b" id="lapTest">Testvideo auf dem Laptop</button></div>
+        </details>
+        ${auftraege.length ? `<h2 style="margin-top:10px">Letzte Aufträge</h2>` + auftraege.map(a => `<div class="schalter klein"><span>${esc(AUFTRAG_NAMEN[a.art] || a.art)}${a.anzahl ? " ×" + esc(a.anzahl) : ""}${a.idee ? ": " + esc(a.idee) : ""} · ${datumDe(a.erstellt)}</span><span class="status s-${(aStatus[a.status] || aStatus.neu)[0]}">${(aStatus[a.status] || aStatus.neu)[1]}</span></div>${a.meldung ? `<div class="klein">⚠️ ${esc(a.meldung)}</div>` : ""}`).join("") : ""}
+      </div>
+      <h2>Cloud (ohne Animationen)</h2>
+      <div class="karte">
+        <button class="b" id="jetztVideo">☁️ Video in der Cloud erstellen</button>
         <details><summary>Testvideo mit eigener Idee</summary>
           <label>Idee (wird nicht in die Liste übernommen)</label><input id="testIdee">
           <div class="zeile"><button class="b" id="testStart">Testvideo starten</button></div>
@@ -195,6 +217,18 @@ const SEITEN = {
       starte("taeglich.yml", { test_idee: idee }, e.target);
     };
     $("#jetztAuswertung").onclick = e => starte("woechentlich.yml", {}, e.target);
+    const auftrag = async (a, btn, text) => {
+      btn.disabled = true;
+      try { await laptopAuftrag(a); toast(text); setTimeout(() => S.tab === "laeufe" && zeige("laeufe"), 1500); }
+      catch (e) { toast("Auftrag fehlgeschlagen: " + e.message, true); btn.disabled = false; }
+    };
+    $("#lapStart").onclick = e => auftrag({ art: "rohschnitt", anzahl: Number($("#lapAnzahl").value) }, e.target,
+      laptopOnline() ? "Auftrag ist beim Laptop. Rohschnitte erscheinen unter „Videos“." : "Auftrag gespeichert. Der Laptop legt los, sobald er online ist.");
+    $("#lapTest").onclick = e => {
+      const idee = $("#lapTestIdee").value.trim();
+      if (!idee) return toast("Bitte eine Idee eingeben.", true);
+      auftrag({ art: "rohschnitt", idee }, e.target, "Testvideo-Auftrag ist beim Laptop.");
+    };
   },
 
   // ----- Videos -----
@@ -228,7 +262,14 @@ const SEITEN = {
           <div class="zeile"><button class="b nein" data-weg="${i}">✕ Verwerfen</button></div>` : ""}
         <details><summary>Sprechtext anzeigen</summary><p class="klein">${esc(v.text)}</p></details>
       </div>`).join("");
+    await laptopLaden();
     const starte = async (datei, inputs, text) => {
+      if (S.laptop) {  // Laptop ist eingerichtet: dort rendern (mit echten Animationen)
+        const a = datei === "final.yml" ? { art: "final", projekt: inputs.projekt_id }
+          : { art: "ueberarbeiten", projekt: inputs.projekt_id, wunsch: inputs.feedback };
+        await laptopAuftrag(a);
+        return toast(laptopOnline() ? "Auftrag ist beim Laptop." : "Gespeichert. Der Laptop erledigt das, sobald er online ist.");
+      }
       await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs } });
       toast(text);
     };
@@ -243,7 +284,7 @@ const SEITEN = {
     });
     document.querySelectorAll("[data-frei]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.frei];
-      if (!confirm("Video jetzt in voller Qualität rendern" + " und (wenn Veröffentlichen an ist) zur besten Zeit einplanen?")) return;
+      if (!confirm("Video jetzt in voller Qualität rendern und (wenn Veröffentlichen an ist) am nächsten freien Tag zur besten Uhrzeit einplanen?")) return;
       b.disabled = true;
       try { await starte("final.yml", { projekt_id: v.projekt }, "Freigegeben! Das finale Video ist in ca. 5–10 Minuten fertig."); }
       catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
@@ -432,6 +473,28 @@ function ideenAendern(aenderung, nachricht) {
     toast("Speichern fehlgeschlagen, bitte neu laden.", true);
   });
 }
+
+// ---------- Laptop (Aufträge im Branch "auftraege", erledigt vom Laptop-Wächter) ----------
+async function laptopLaden() {
+  try { const d = await dateiLesen("laptop.json", "auftraege"); S.laptop = JSON.parse(d.text); }
+  catch (e) { S.laptop = null; }
+  return S.laptop;
+}
+function laptopOnline() {
+  return S.laptop && (Date.now() - new Date(S.laptop.zeit).getTime()) < 12 * 60 * 1000;
+}
+async function laptopAuftrag(auftrag) {
+  for (let versuch = 0; versuch < 3; versuch++) {
+    let liste = [], sha;
+    try { const d = await dateiLesen("auftraege.json", "auftraege"); liste = JSON.parse(d.text); sha = d.sha; }
+    catch (e) { if (e.status === 404) throw new Error("Der Laptop-Wächter wurde noch nie gestartet."); throw e; }
+    liste.push({ id: Date.now().toString(36), status: "neu", erstellt: new Date().toISOString(), ...auftrag });
+    liste = liste.slice(-30);
+    try { await dateiSchreiben("auftraege.json", JSON.stringify(liste, null, 2), sha, `App: Auftrag ${auftrag.art}`, "auftraege"); return; }
+    catch (e) { if ((e.status !== 409 && e.status !== 422) || versuch === 2) throw e; }
+  }
+}
+const AUFTRAG_NAMEN = { rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung" };
 
 // ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
 async function auswertungLaden() {

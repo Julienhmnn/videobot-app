@@ -61,10 +61,10 @@ async function dateiLesen(pfad, ref = S.branch) {
   const d = await gh(`/repos/${S.repo}/contents/${pfad}?ref=${encodeURIComponent(ref)}`);
   return { text: b64zuText(d.content), sha: d.sha };
 }
-async function dateiSchreiben(pfad, text, sha, nachricht) {
+async function dateiSchreiben(pfad, text, sha, nachricht, branch = S.branch) {
   const d = await gh(`/repos/${S.repo}/contents/${pfad}`, {
     methode: "PUT",
-    body: { message: nachricht, content: textZuB64(text), sha, branch: S.branch },
+    body: { message: nachricht, content: textZuB64(text), sha, branch },
   });
   return d.content.sha;
 }
@@ -200,7 +200,7 @@ const SEITEN = {
   // ----- Videos -----
   async videos() {
     let liste = [];
-    try { liste = JSON.parse((await dateiLesen("index.json", "vorschau")).text); }
+    try { liste = JSON.parse((await dateiLesen("index.json", "vorschau")).text).filter(v => v.status !== "verworfen"); }
     catch (e) { if (e.status !== 404) throw e; }
     if (!liste.length) {
       $("#inhalt").innerHTML = `<p class="leer">Noch keine Videos. Starte unter „Läufe“ ein Testvideo.</p>`;
@@ -255,12 +255,25 @@ const SEITEN = {
       try { await starte("taeglich.yml", { projekt_id: v.projekt, feedback: wunsch, test_idee: "" }, "Wird überarbeitet. Der neue Rohschnitt kommt in ca. 10 Minuten."); }
       catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
     });
-    document.querySelectorAll("[data-weg]").forEach(b => b.onclick = () => {
+    document.querySelectorAll("[data-weg]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.weg];
-      if (!confirm("Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt.")) return;
-      b.disabled = true;
-      if (/^\d+$/.test(v.idee_id)) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen"; } }, `App: Rohschnitt ${v.idee_id} verworfen`);
-      else toast("Testvideo verworfen.");
+      const istIdee = /^\d+$/.test(v.idee_id);
+      if (!confirm(istIdee ? "Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt." : "Dieses Testvideo verwerfen?")) return;
+      b.disabled = true; b.textContent = "Wird verworfen …";
+      try {
+        // in der Vorschau-Liste als verworfen markieren, damit es aus der App verschwindet
+        for (let versuch = 0; versuch < 3; versuch++) {
+          const d = await dateiLesen("index.json", "vorschau");
+          const alle = JSON.parse(d.text);
+          const e = alle.find(x => x.datei === v.datei);
+          if (e) e.status = "verworfen";
+          try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, `App: ${v.titel} verworfen`, "vorschau"); break; }
+          catch (err) { if (err.status !== 409 && err.status !== 422 || versuch === 2) throw err; }
+        }
+        if (istIdee) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen"; } }, `App: Rohschnitt ${v.idee_id} verworfen`);
+        b.closest(".karte").remove();
+        toast(istIdee ? "Verworfen, die Idee ist abgelehnt." : "Testvideo verworfen.");
+      } catch (e) { toast("Verwerfen fehlgeschlagen: " + e.message, true); b.disabled = false; b.textContent = "✕ Verwerfen"; }
     });
   },
 
@@ -399,8 +412,8 @@ function ideenZeichnen() {
 let speichertGerade = Promise.resolve();
 function ideenAendern(aenderung, nachricht) {
   // Änderung sofort anzeigen, dann bei GitHub speichern (bei Konflikt neu laden und nochmal anwenden)
-  aenderung(S.ideen);
-  ideenZeichnen();
+  if (S.ideen) aenderung(S.ideen);
+  if (S.tab === "ideen" && S.ideen) ideenZeichnen();
   speichertGerade = speichertGerade.then(async () => {
     for (let versuch = 0; versuch < 3; versuch++) {
       try {

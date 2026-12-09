@@ -413,6 +413,11 @@ function ideenZeichnen() {
     return "";
   };
   $("#inhalt").innerHTML = `
+    <div class="karte">
+      <div class="zeile" style="margin-top:0"><button class="b ok" id="ideenErstellen" ${S.ideenLaeuft ? "disabled" : ""}>${S.ideenLaeuft ? "⏳ Ideen werden erstellt …" : "✨ Neue Ideen erstellen"}</button>
+      <select id="ideenAnzahl" style="width:auto">${[3, 5, 10].map(n => `<option ${n === 5 ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      <div class="klein">${S.ideenLaeuft ? "Dauert ca. 1–2 Minuten. Die neuen Ideen erscheinen dann unter „Vorschläge“." : "Die KI schlägt neue Ideen vor. Du kannst sie danach freigeben oder ablehnen."}</div>
+    </div>
     <div class="segment">${["Vorschlag", "freigegeben", "Rohschnitt", "produziert", "Fehler"].map(s =>
       `<button data-f="${s}" class="${s === filter ? "aktiv" : ""}">${STATUS_TEXT[s]} ${anzahl(s) ? "(" + anzahl(s) + ")" : ""}</button>`).join("")}</div>
     ${filter === "freigegeben" ? `<p class="klein">Diese Ideen werden der Reihe nach produziert (oben zuerst).</p>` : ""}
@@ -432,6 +437,7 @@ function ideenZeichnen() {
     </div>
     <div class="zeile"><button class="b" id="alleFrei" ${anzahl("Vorschlag") ? "" : "hidden"}>Alle Vorschläge freigeben</button></div>`;
   document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.ideenFilter = b.dataset.f; ideenZeichnen(); });
+  $("#ideenErstellen").onclick = () => neueIdeenErstellen($("#ideenAnzahl").value);
   document.querySelectorAll("[data-gehe]").forEach(b => b.onclick = () => zeige(b.dataset.gehe));
   document.querySelectorAll("[data-id]").forEach(b => b.onclick = () =>
     ideenAendern(l => { const i = l.find(x => x.id === b.dataset.id); if (i) { i.status = b.dataset.s; if (b.dataset.s === "freigegeben") i.notiz = ""; } },
@@ -451,6 +457,40 @@ function ideenZeichnen() {
 }
 
 let speichertGerade = Promise.resolve();
+// Knopf „Neue Ideen erstellen“: startet den Workflow ideen.yml und wartet, bis ideen.csv sich ändert.
+async function neueIdeenErstellen(anzahl) {
+  if (S.ideenLaeuft) return;
+  const vorher = S.ideenSha;
+  S.ideenLaeuft = true;
+  if (S.tab === "ideen") ideenZeichnen();
+  try {
+    await gh(`/repos/${S.repo}/actions/workflows/ideen.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: { anzahl: String(anzahl || 5) } } });
+    toast("Ideen werden erstellt. Dauert ca. 1–2 Minuten.");
+  } catch (e) {
+    S.ideenLaeuft = false;
+    if (S.tab === "ideen") ideenZeichnen();
+    return toast("Start fehlgeschlagen: " + e.message, true);
+  }
+  const ende = Date.now() + 5 * 60 * 1000;
+  while (Date.now() < ende) {
+    await new Promise(r => setTimeout(r, 15000));
+    try {
+      const d = await dateiLesen("ideen.csv");
+      if (d.sha !== vorher) {
+        const alteIds = new Set((S.ideen || []).map(i => i.id));
+        S.ideen = csvLesen(d.text); S.ideenSha = d.sha;
+        const neu = S.ideen.filter(i => !alteIds.has(i.id) && i.status.toLowerCase() === "vorschlag").length;
+        S.ideenLaeuft = false; S.ideenFilter = "Vorschlag";
+        if (S.tab === "ideen") ideenZeichnen();
+        return toast(neu ? `${neu} neue Ideen sind da!` : "Fertig, aber keine neuen Ideen (vielleicht doppelt).");
+      }
+    } catch (e) { /* nochmal versuchen */ }
+  }
+  S.ideenLaeuft = false;
+  if (S.tab === "ideen") ideenZeichnen();
+  toast("Das dauert länger als gedacht. Schau gleich unter „Läufe“ nach.", true);
+}
+
 function ideenAendern(aenderung, nachricht) {
   // Änderung sofort anzeigen, dann bei GitHub speichern (bei Konflikt neu laden und nochmal anwenden)
   if (S.ideen) aenderung(S.ideen);

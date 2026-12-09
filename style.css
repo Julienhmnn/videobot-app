@@ -13,7 +13,7 @@ nav button.aktiv{color:var(--akzent)}
 .klein{font-size:13px;color:var(--grau)}
 .leer{color:var(--grau);text-align:center;padding:30px 10px}
 .zeile{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-button.b{border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;background:var(--rand);color:var(--text)}
+button.b,a.b{text-decoration:none;display:inline-block;border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;background:var(--rand);color:var(--text)}
 button.ok{background:var(--gruen);color:#06281a}
 button.nein{background:#3a2226;color:var(--rot)}
 button.haupt{background:var(--akzent);color:#2b2200;width:100%}

@@ -90,7 +90,7 @@ function csvLesen(text) {
   const kopf = zeilen.shift() || [];
   return zeilen.filter(z => z.some(x => x !== "")).map(z => Object.fromEntries(kopf.map((k, i) => [k, z[i] ?? ""])));
 }
-const SPALTEN = ["id", "idee", "status", "erstellt", "produziert", "notiz"];
+const SPALTEN = ["id", "idee", "status", "erstellt", "produziert", "notiz", "serie"];
 function csvSchreiben(liste) {
   const f = v => (/[",\r\n]/.test(v = String(v ?? "")) ? '"' + v.replace(/"/g, '""') + '"' : v);
   return [SPALTEN.join(","), ...liste.map(i => SPALTEN.map(s => f(i[s])).join(","))].join("\r\n") + "\r\n";
@@ -249,6 +249,8 @@ const SEITEN = {
     $("#inhalt").innerHTML = liste.map((v, i) => `
       <div class="karte">
         <b>${esc(v.titel)}</b>
+        ${v.serie ? `<div><span class="status s-vorschlag">📺 ${esc(v.serie)}${v.folge ? " #" + esc(v.folge) : ""}</span></div>` : ""}
+        ${v.bild ? `<div id="cover${i}" class="zeile"><button class="b" data-cover="${i}">🖼 Vorschaubild ansehen</button></div>` : ""}
         <div class="klein" style="margin:4px 0">${esc(v.datum)} · ${v.sekunden ? zahl(v.sekunden) + " s" : ""} · ${statusText(v)}</div>
         ${v.wunsch ? `<div class="klein">Dein letzter Wunsch: „${esc(v.wunsch)}“</div>` : ""}
         <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video laden</button></div>
@@ -281,6 +283,16 @@ const SEITEN = {
         const url = URL.createObjectURL(await r.blob());
         $("#player" + btn.dataset.i).innerHTML = `<video src="${url}" controls playsinline autoplay></video>`;
       } catch (e) { toast("Video konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "▶ Video laden"; }
+    });
+    document.querySelectorAll("[data-cover]").forEach(btn => btn.onclick = async () => {
+      const v = liste[btn.dataset.cover];
+      btn.disabled = true; btn.textContent = "Lädt …";
+      try {
+        const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.bild)}?ref=vorschau`, { roh: true });
+        const url = URL.createObjectURL(await r.blob());
+        $("#cover" + btn.dataset.cover).innerHTML = `<a href="${url}" download="${esc(v.bild)}"><img src="${url}" alt="Vorschaubild" style="width:100%;max-width:270px;border-radius:12px"></a>
+          <div class="klein">Antippen zum Speichern, z. B. für YouTube.</div>`;
+      } catch (e) { toast("Bild konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "🖼 Vorschaubild ansehen"; }
     });
     document.querySelectorAll("[data-frei]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.frei];
@@ -343,11 +355,23 @@ const SEITEN = {
     const d = await dateiLesen("config.yaml");
     const wert = (k) => (d.text.match(new RegExp(`^${k}:\\s*"?([^"\\n#]*?)"?\\s*(#.*)?$`, "m")) || [])[1] || "";
     const hochladen = wert("hochladen") === "true";
+    await laptopLaden();
+    const ntfy = S.laptop && S.laptop.ntfy;
     $("#inhalt").innerHTML = `
       <div class="karte">
         <div class="schalter"><div><b>Videos veröffentlichen</b>
           <div class="klein">Aus = nur Testvideos, nichts geht online</div></div>
           <input type="checkbox" id="hochladen" ${hochladen ? "checked" : ""}></div>
+      </div>
+      <div class="karte">
+        <b>🔔 Handy-Benachrichtigung</b>
+        ${ntfy ? `<div class="klein">Meldet sich, wenn ein Video fertig ist oder etwas schiefgeht.<br>
+          1. App <b>ntfy</b> installieren (App Store / Play Store, kostenlos).<br>
+          2. In ntfy auf <b>+</b> tippen und dieses Thema eintragen:</div>
+          <input id="ntfy_thema" readonly value="${esc(ntfy)}">
+          <div class="zeile"><button class="b" id="ntfy_kopieren">Thema kopieren</button>
+          <a class="b" href="https://ntfy.sh/${encodeURIComponent(ntfy)}" target="_blank" rel="noopener">Test im Browser</a></div>`
+        : `<div class="klein">Erscheint hier, sobald der Videobot auf dem Laptop einmal neu gestartet wurde.</div>`}
       </div>
       <div class="karte">
         <label>Thema des Kanals</label><textarea id="thema">${esc(wert("thema"))}</textarea>
@@ -392,6 +416,10 @@ const SEITEN = {
       } catch (err) { toast(err.message, true); }
       e.target.disabled = false;
     };
+    if ($("#ntfy_kopieren")) $("#ntfy_kopieren").onclick = async () => {
+      try { await navigator.clipboard.writeText(ntfy); toast("Kopiert ✓"); }
+      catch (e) { $("#ntfy_thema").select(); toast("Bitte lang drücken und kopieren", true); }
+    };
     $("#abmelden").onclick = () => {
       localStorage.removeItem("vb_token");
       S.token = "";
@@ -433,6 +461,7 @@ function ideenZeichnen() {
       <div class="karte">
         <div>${esc(i.idee)}</div>
         <div class="klein" style="margin-top:4px"><span class="status s-${statusKlasse(i.status)}">${esc(i.status)}</span>
+          ${i.serie ? ` · 📺 ${esc(i.serie)}` : ""}
           ${i.produziert ? " · " + esc(i.produziert) : i.erstellt ? " · " + esc(i.erstellt) : ""}</div>
         ${i.notiz ? `<div class="klein" style="margin-top:4px">${esc(i.notiz)}</div>` : ""}
         <div class="zeile">${knoepfe(i)}</div>
@@ -566,7 +595,7 @@ async function laptopAuftrag(auftrag) {
     catch (e) { if ((e.status !== 409 && e.status !== 422) || versuch === 2) throw e; }
   }
 }
-const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung" };
+const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", stile_loeschen: "Neon/Karte löschen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung" };
 
 // ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
 async function auswertungLaden() {
@@ -646,8 +675,8 @@ function nischeZeichnen(st) {
         <a class="klein" href="${esc(v.link)}" target="_blank" rel="noopener">Original ansehen</a>
       </div>`).join("") || `<p class="leer">Noch keine Ausreißer. Trag unter „Mehr“ Konten aus deiner Nische ein.</p>`}`;
 }
-const DIM_NAMEN = { stil: "Bildstil", stimme: "Stimme", tempo: "Schnitt-Tempo", hook: "Hook-Art" };
-const WERT_NAMEN = { figur: "3D-Figur", neon: "Neon-Linien", karte: "Karten & Doku", schnell: "schnell (2 s)", mittel: "mittel (3 s)" };
+const DIM_NAMEN = { serie: "📺 Serien", stil: "Bildstil", stimme: "Stimme", tempo: "Schnitt-Tempo", hook: "Hook-Art" };
+const WERT_NAMEN = { keine: "ohne Serie", figur: "Schnipp", neon: "Neon-Linien (alt)", karte: "Karten & Doku (alt)", schnell: "schnell (2 s)", mittel: "mittel (3 s)" };
 function testsZeichnen(st) {
   const t = st.tests || {};
   const werte = t.werte || {};

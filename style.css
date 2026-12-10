@@ -1,70 +1,120 @@
-:root{--bg:#111318;--karte:#1b1e25;--rand:#2a2e38;--text:#eceef3;--grau:#9aa1ad;--akzent:#ffd23f;--gruen:#3ecf8e;--rot:#ff6b6b;--blau:#5aa9ff}
+/* Stil „Schnipsel-Papier“: warmes Papier, Tinte, Rot von Schnipps Schuhen, Gelb vom Bleistift */
+@font-face{font-family:"Nunito";font-weight:500 900;font-display:swap;src:url(schrift/nunito.woff2) format("woff2")}
+@font-face{font-family:"Fredoka";font-weight:500 700;font-display:swap;src:url(schrift/fredoka.woff2) format("woff2")}
+:root{--bg:#f7f1e5;--karte:#fffdf8;--tinte:#2b2620;--rand:#2b2620;--linie:#e4d9c5;--text:#2b2620;--grau:#8a7f6e;
+  --akzent:#ffd43b;--gruen:#3f9d63;--rot:#e5484d;--blau:#2f6fb3;--mint:#bfe3c9;--rosa:#ffc9c0;
+  --titel:"Fredoka","Nunito",sans-serif;--schatten:3px 3px 0 var(--tinte)}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
-header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:var(--bg);border-bottom:1px solid var(--rand)}
-h1{font-size:20px;margin:0}
-h2{font-size:17px;margin:22px 0 8px;color:var(--grau);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-main{padding:12px 14px calc(env(safe-area-inset-bottom) + 100px)}
-nav{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:10;display:flex;gap:4px;padding:6px;
-  border-radius:22px;background:rgba(30,34,44,.55);border:1px solid rgba(255,255,255,.12);
-  -webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);
-  box-shadow:0 8px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08)}
-nav button{flex:1;min-width:0;color:var(--grau);padding:6px 0 5px;font-size:10px;display:flex;flex-direction:column;align-items:center;gap:1px;
-  border-radius:15px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07);
-  transition:background .2s,color .2s,transform .15s,box-shadow .2s;white-space:nowrap;overflow:hidden}
-nav button span{font-size:19px}
-nav button:active{transform:scale(.94)}
-nav button.aktiv{color:var(--akzent);background:rgba(255,210,63,.16);border-color:rgba(255,210,63,.45);
-  box-shadow:0 0 14px rgba(255,210,63,.18),inset 0 1px 0 rgba(255,255,255,.12)}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 "Nunito",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg) repeating-linear-gradient(0deg,transparent 0 31px,rgba(120,160,200,.13) 31px 32px);background-attachment:fixed;min-height:100vh}
+
+/* Kopf */
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:var(--bg);border-bottom:2px dashed var(--linie)}
+.marke{display:flex;align-items:center;gap:11px;min-width:0}
+.marke .logo{width:42px;height:42px;border-radius:13px;object-fit:cover;border:2px solid var(--tinte);background:#fff;flex:none}
+.marke small{display:block;font-size:11.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--grau);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h1{font:600 26px/1.05 var(--titel);margin:0;letter-spacing:-.01em}
+h2{font:800 13px/1 "Nunito",sans-serif;margin:24px 2px 6px;color:var(--grau);text-transform:uppercase;letter-spacing:.08em}
+h3{font:600 18px/1.25 var(--titel)}
+button.icon{width:42px;height:42px;flex:none;display:grid;place-items:center;border-radius:50%;background:#fff;border:2px solid var(--tinte);box-shadow:2px 3px 0 var(--tinte);color:var(--tinte);padding:0}
+button.icon svg{width:22px;height:22px}
+button.icon:active{transform:translate(2px,2px);box-shadow:none}
+
+main{padding:12px 14px calc(env(safe-area-inset-bottom) + 110px)}
 main{touch-action:pan-y}
 main.rein-links{animation:reinLinks .22s ease-out}
 main.rein-rechts{animation:reinRechts .22s ease-out}
 @keyframes reinLinks{from{opacity:.3;transform:translateX(40px)}to{opacity:1;transform:none}}
 @keyframes reinRechts{from{opacity:.3;transform:translateX(-40px)}to{opacity:1;transform:none}}
-.karte{background:var(--karte);border:1px solid var(--rand);border-radius:14px;padding:14px;margin:10px 0}
+
+/* Reiterleiste */
+nav{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);z-index:10;display:flex;gap:2px;padding:6px;
+  border-radius:24px;background:var(--karte);border:2px solid var(--tinte);box-shadow:0 5px 0 var(--tinte)}
+nav button{flex:1;min-width:0;color:var(--grau);padding:7px 0 5px;font:700 10px/1.1 "Nunito",sans-serif;display:flex;flex-direction:column;align-items:center;gap:3px;
+  border-radius:17px;background:none;border:0;transition:background .2s,color .2s,transform .15s;white-space:nowrap;overflow:hidden}
+nav button svg{width:22px;height:22px}
+nav button:active{transform:scale(.92)}
+nav button.aktiv{color:var(--tinte);background:var(--akzent)}
+
+/* Schnipp begrüßt */
+.hallo{display:flex;align-items:flex-end;gap:10px;margin:4px 0 6px}
+.hallo img{width:86px;height:88px;object-fit:cover;border-radius:20px;border:2px solid var(--tinte);background:#ddd;flex:none}
+.blase{flex:1;background:#fff;border:2px solid var(--tinte);box-shadow:var(--schatten);border-radius:18px 18px 18px 4px;padding:11px 14px;font-size:15px;line-height:1.35}
+.blase b{font:600 16px var(--titel)}
+
+/* Papierkarten mit gezackter Oberkante */
+.karte{position:relative;background:var(--karte);border-radius:3px 3px 16px 16px;padding:16px 14px 14px;margin:20px 0 12px;
+  box-shadow:0 1px 0 var(--linie),0 10px 18px -12px rgba(80,60,30,.4)}
+.karte::before{content:"";position:absolute;left:0;right:0;top:-7px;height:8px;
+  background:conic-gradient(from 135deg at 50% 0,var(--karte) 90deg,transparent 0) 0 0/14px 100% repeat-x}
 .klein{font-size:13px;color:var(--grau)}
 .leer{color:var(--grau);text-align:center;padding:30px 10px}
 .zeile{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-button.b,a.b{text-decoration:none;display:inline-block;border:0;border-radius:10px;padding:10px 14px;font-size:15px;font-weight:600;background:var(--rand);color:var(--text)}
-button.ok{background:var(--gruen);color:#06281a}
-button.nein{background:#3a2226;color:var(--rot)}
-button.haupt{background:var(--akzent);color:#2b2200;width:100%}
-button.icon{background:none;border:0;color:var(--text);font-size:22px}
+
+/* Knöpfe */
+button.b,a.b{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:2px solid var(--tinte);border-radius:12px;padding:9px 14px;
+  font:800 15px "Nunito",sans-serif;background:#fff;color:var(--tinte);box-shadow:2px 3px 0 var(--tinte);transition:transform .1s,box-shadow .1s}
+button.b:active:not(:disabled),a.b:active{transform:translate(2px,3px);box-shadow:none}
+button.ok{background:var(--gruen);color:#fff}
+button.nein{background:#fff;color:var(--rot)}
+button.haupt{background:var(--rot);color:#fff;width:100%;padding:12px 14px;font-size:16px}
+.zeile button.haupt{width:auto;flex:1}
 button:disabled{opacity:.5}
-.status{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--rand)}
-.s-vorschlag{background:#2c3550;color:var(--blau)}
-.s-freigegeben{background:#173a2b;color:var(--gruen)}
-.s-produziert{background:#2a2e38;color:var(--grau)}
-.s-fehler{background:#3a2226;color:var(--rot)}
-.s-laeuft{background:#3a3417;color:var(--akzent)}
-input,textarea,select{width:100%;background:#0d0f13;border:1px solid var(--rand);color:var(--text);border-radius:10px;padding:11px;font:inherit}
+
+/* Status-Etiketten */
+.status{display:inline-block;font-size:12px;font-weight:800;padding:2px 9px;border-radius:99px;background:#efe7d8;color:var(--grau)}
+.s-vorschlag{background:#dce9f7;color:var(--blau)}
+.s-freigegeben{background:#e3f1e6;color:#2e7a4b}
+.s-produziert{background:#efe7d8;color:var(--grau)}
+.s-fehler{background:#fde2e1;color:#c0393d}
+.s-laeuft{background:#fff3c4;color:#8a6a00}
+
+/* Eingaben */
+input,textarea,select{width:100%;background:#fff;border:2px solid var(--tinte);color:var(--text);border-radius:12px;padding:10px 11px;font:inherit}
+input:focus,textarea:focus,select:focus{outline:none;box-shadow:0 0 0 3px var(--akzent)}
+select{font-weight:800}
 textarea{min-height:80px}
-label{display:block;margin:12px 0 4px;font-size:14px;color:var(--grau)}
-video{width:100%;border-radius:12px;background:#000;max-height:70vh}
-.segment{display:flex;background:#0d0f13;border-radius:12px;padding:4px;gap:4px;margin:6px 0 4px}
-.segment button{flex:1;border:0;background:none;color:var(--grau);padding:9px 2px;border-radius:9px;font-weight:600;font-size:12.5px}
-.segment button.aktiv{background:var(--karte);color:var(--text)}
-.kacheln{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.kachel{background:var(--karte);border:1px solid var(--rand);border-radius:12px;padding:10px;text-align:center}
-.kachel b{display:block;font-size:20px}
-.kachel span{font-size:12px;color:var(--grau)}
+label{display:block;margin:12px 0 4px;font-size:14px;font-weight:700;color:var(--grau)}
+video{width:100%;border-radius:12px;background:#000;max-height:70vh;border:2px solid var(--tinte)}
+
+/* Filter-Pillen (lassen sich seitlich schieben) */
+.segment{display:flex;gap:6px;margin:14px -14px 4px;padding:2px 14px 4px;overflow-x:auto;scrollbar-width:none}
+.segment::-webkit-scrollbar{display:none}
+.segment button{flex:none;border:2px dashed #cbbfa9;background:none;color:var(--grau);padding:7px 13px;border-radius:99px;font:800 13.5px "Nunito",sans-serif;white-space:nowrap}
+.segment button.aktiv{background:var(--tinte);color:#fff;border:2px solid var(--tinte)}
+.segment em{font-style:normal;display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;margin-left:3px;border-radius:10px;font-size:11.5px;background:#efe7d8;color:var(--tinte)}
+.segment button.aktiv em{background:var(--akzent)}
+
+/* Kacheln */
+.kacheln{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.kachel{background:var(--akzent);border:2px solid var(--tinte);box-shadow:var(--schatten);border-radius:14px;padding:11px 10px;text-align:center}
+.kachel:nth-child(3n+2){background:var(--mint)}
+.kachel:nth-child(3n){background:var(--rosa)}
+.kachel b{display:block;font:600 22px/1.15 var(--titel)}
+.kachel span{font-size:12px;font-weight:700;color:#5b5243}
 .metriken{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--grau);margin-top:6px}
 .metriken b{color:var(--text)}
-#toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 80px);background:#2b2f3a;border:1px solid var(--rand);padding:12px 14px;border-radius:12px;z-index:9;font-size:15px}
-#toast.fehler{background:#3a2226;color:#ffd6d6}
-a{color:var(--blau)}
-.schalter{display:flex;justify-content:space-between;align-items:center}
-.schalter input{width:auto;transform:scale(1.4)}
-details summary{cursor:pointer;color:var(--blau);font-size:14px;margin-top:8px}
-.punkte{font-size:34px;font-weight:800;color:var(--akzent)}
-.zitat{background:#0d0f13;border-left:3px solid var(--akzent);padding:8px 10px;border-radius:6px;margin:6px 0;white-space:pre-wrap}
-.faktor{display:inline-block;background:#3a3417;color:var(--akzent);font-weight:800;border-radius:8px;padding:2px 8px;font-size:13px}
 
-.testbalken { height: 8px; border-radius: 4px; background: var(--rand); margin: 4px 0 10px; overflow: hidden; }
-.testbalken div { height: 100%; background: var(--akzent); border-radius: 4px; }
+#toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 92px);background:var(--tinte);color:#fff;border:2px solid var(--tinte);
+  box-shadow:3px 3px 0 var(--akzent);padding:12px 14px;border-radius:14px;z-index:9;font-size:15px;font-weight:700}
+#toast.fehler{background:#fde2e1;color:#8f1f23;box-shadow:3px 3px 0 var(--rot)}
+a{color:var(--blau);font-weight:700}
+.schalter{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.schalter input{width:auto;transform:scale(1.4);accent-color:var(--gruen)}
+details summary{cursor:pointer;color:var(--blau);font-size:14px;font-weight:700;margin-top:8px}
+.punkte{font:600 36px var(--titel);color:var(--rot)}
+.zitat{background:#fff8dc;border-left:4px solid var(--akzent);padding:8px 10px;border-radius:6px;margin:6px 0;white-space:pre-wrap}
+.faktor{display:inline-block;background:#fff3c4;color:#8a6a00;font-weight:900;border-radius:8px;padding:2px 8px;font-size:13px}
+ul{padding-left:20px}
+
+.testbalken{height:10px;border-radius:6px;background:#ebe2d0;border:2px solid var(--tinte);margin:4px 0 10px;overflow:hidden}
+.testbalken div{height:100%;background:var(--akzent)}
 
 /* Fortschrittsbalken (Laptop) */
-.fortschritt { margin: 8px 0; }
-.balken { height: 12px; border-radius: 6px; background: rgba(127,127,127,.25); overflow: hidden; margin: 4px 0; }
-.balken > div { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #4f8cff, #36c98b); transition: width .6s ease; }
-.balken.klein-balken { height: 6px; }
+.fortschritt{margin:8px 0}
+.balken{height:14px;border-radius:8px;background:#ebe2d0;border:2px solid var(--tinte);overflow:hidden;margin:4px 0}
+.balken > div{height:100%;background:repeating-linear-gradient(-45deg,var(--rot) 0 8px,#f06a6e 8px 16px);transition:width .6s ease}
+.balken.klein-balken{height:9px;border-width:1.5px}
+.idee-titel,.karte > b:first-child{display:block;font:600 18.5px/1.25 var(--titel);letter-spacing:-.01em}
+.zeile + .klein{margin-top:10px}

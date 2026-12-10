@@ -675,7 +675,7 @@ const SEITEN = {
   async einstellungen(k) {
     const [d] = await Promise.all([dateiLesen(K("config.yaml"), S.branch, k), laptopLaden(k)]);
     const wert = (k) => (d.text.match(new RegExp(`^${k}:\\s*"?([^"\\n#]*?)"?\\s*(#.*)?$`, "m")) || [])[1] || "";
-    const hochladen = wert("hochladen") === "true";
+    const hochladen = wert("hochladen") === "true", automatisch = wert("automatisch") === "true";
     const ntfy = S.laptop && S.laptop.ntfy;
     const schluessel = S.kanal ? `BUFFER_API_KEY_${S.kanal.toUpperCase()}` : "BUFFER_API_KEY";
     k.zeichnen();
@@ -687,6 +687,13 @@ const SEITEN = {
         ${S.kanal ? `<div class="klein" style="margin-top:8px">Hochgeladen wird über den eigenen Buffer-Zugang von „${esc(kanalName())}“.
           Dafür muss der Schlüssel <b>${esc(schluessel)}</b> bei GitHub (Settings → Secrets → Actions) und in <b>schluessel.env</b> auf dem Laptop stehen.
           Fehlt er, lädt der Bot für diesen Kanal nichts hoch.</div>` : ""}
+      </div>
+      <div class="karte">
+        <div class="schalter"><div><b>🤖 Automatisieren</b>
+          <div class="klein">An = keine Freigabe mehr für Ideen, Läufe und Rohschnitte. Der Laptop baut selbst nach,
+          wenn der Vorrat knapp wird. Was der Kritiker genehmigt, wird direkt fertig gerendert und nach dem Wochenplan hochgeladen.</div></div>
+          <input type="checkbox" id="automatisch" ${automatisch ? "checked" : ""}></div>
+        ${automatisch ? `<div class="klein" style="margin-top:6px">✅ Läuft automatisch. Videos unter der Kritiker-Latte werden nie hochgeladen.</div>` : ""}
       </div>
       <div class="karte">
         <b>🔔 Handy-Benachrichtigung</b>
@@ -712,8 +719,12 @@ const SEITEN = {
         <div class="klein">Verbunden mit <b>${esc(S.repo)}</b></div>
         <div class="zeile"><button class="b nein" id="abmelden">Abmelden (Token von diesem Handy löschen)</button></div>
       </div>`;
-    const ersetze = (text, k, v, zitat) => text.replace(new RegExp(`^(${k}:\\s*)("?)[^"\\n#]*?("?)(\\s*#.*)?$`, "m"),
-      (_, a, _q1, _q2, kommentar = "") => `${a}${zitat ? `"${v.replace(/"/g, "'")}"` : v}${kommentar}`);
+    const ersetze = (text, k, v, zitat) => {
+      const neu = zitat ? `"${v.replace(/"/g, "'")}"` : v;
+      const muster = new RegExp(`^(${k}:\\s*)("?)[^"\\n#]*?("?)(\\s*#.*)?$`, "m");
+      if (!muster.test(text)) return text.replace(/\n*$/, "\n") + `${k}: ${neu}\n`;  // Schlüssel fehlt noch: unten anhängen
+      return text.replace(muster, (_, a, _q1, _q2, kommentar = "") => `${a}${neu}${kommentar}`);
+    };
     const speichere = async (aenderungen, msg) => {
       const frisch = await dateiLesen(K("config.yaml"));
       let t = frisch.text;
@@ -724,7 +735,18 @@ const SEITEN = {
     $("#hochladen").onchange = async e => {
       const an = e.target.checked;
       if (an && !confirm(`Ab jetzt werden Videos von „${kanalName()}“ wirklich auf TikTok, Instagram und YouTube eingeplant. Einschalten?`)) { e.target.checked = false; return; }
-      try { await speichere([["hochladen", String(an), false]], `App: hochladen = ${an}`); }
+      try {
+        // Veröffentlichen aus = Automatik auch aus (sonst würde fertig gerendert, aber nie hochgeladen)
+        await speichere([["hochladen", String(an), false], ...(!an && $("#automatisch").checked ? [["automatisch", "false", false]] : [])], `App: hochladen = ${an}`);
+        if (!an && $("#automatisch").checked) zeige("einstellungen", { frisch: true });
+      }
+      catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
+    };
+    $("#automatisch").onchange = async e => {
+      const an = e.target.checked;
+      if (an && !$("#hochladen").checked) { e.target.checked = false; return toast("Schalte zuerst „Videos veröffentlichen“ ein.", true); }
+      if (an && !confirm(`„${kanalName()}“ automatisieren?\n\nAb jetzt baut der Laptop selbst Videos, rendert genehmigte Rohschnitte ohne deine Freigabe fertig und plant sie auf TikTok, Instagram und YouTube ein.`)) { e.target.checked = false; return; }
+      try { await speichere([["automatisch", String(an), false]], `App: automatisch = ${an}`); zeige("einstellungen", { frisch: true }); }
       catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
     };
     $("#speichern").onclick = async e => {

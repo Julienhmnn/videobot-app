@@ -250,7 +250,7 @@ function kanalWechseln(id) {
   if (id === S.kanal) return;
   S.kanal = id;
   if (id) localStorage.setItem("vb_kanal", id); else localStorage.removeItem("vb_kanal");
-  Object.assign(S, { ideen: [], ideenSha: null, ideenFilter: "Vorschlag", ideenLaeuft: false, statistik: null });
+  Object.assign(S, { ideen: [], ideenSha: null, ideenFilter: "Vorschlag", ideenLaeuft: false, statistik: null, beispiele: [], videotyp: null, videotypLaeuft: false });
   zuletztVorgeladen = 0;
   kanalAnzeigen();
   if (!$("#tabs").hidden) { zeige(S.tab); setTimeout(vorladen, 300); }
@@ -382,14 +382,17 @@ async function zeige(tab, { frisch = false, still = false } = {}) {
 const SEITEN = {
   // ----- Ideen -----
   async ideen(k) {
-    const [d, b] = await Promise.all([
+    const leise = p => p.catch(e => { if (e instanceof Abbruch) throw e; return null; });
+    const [d, b, v] = await Promise.all([
       dateiLesen(K("ideen.csv"), S.branch, k),
-      S.kanal ? dateiLesen(K("beispiele.json"), S.branch, k).catch(e => { if (e instanceof Abbruch) throw e; return null; }) : null,
+      S.kanal ? leise(dateiLesen(K("beispiele.json"), S.branch, k)) : null,
+      S.kanal ? leise(dateiLesen(K("daten/wissen/videotyp.json"), S.branch, k)) : null,
     ]);
     k.zeichnen();
     S.ideen = csvLesen(d.text);
     S.ideenSha = d.sha;
     try { S.beispiele = b ? JSON.parse(b.text) : []; } catch (e) { S.beispiele = []; }
+    try { S.videotyp = v ? JSON.parse(v.text) : null; } catch (e) { S.videotyp = null; }
     ideenZeichnen();
   },
 
@@ -672,7 +675,7 @@ const SEITEN = {
   async einstellungen(k) {
     const [d] = await Promise.all([dateiLesen(K("config.yaml"), S.branch, k), laptopLaden(k)]);
     const wert = (k) => (d.text.match(new RegExp(`^${k}:\\s*"?([^"\\n#]*?)"?\\s*(#.*)?$`, "m")) || [])[1] || "";
-    const hochladen = wert("hochladen") === "true";
+    const hochladen = wert("hochladen") === "true", automatisch = wert("automatisch") === "true";
     const ntfy = S.laptop && S.laptop.ntfy;
     const schluessel = S.kanal ? `BUFFER_API_KEY_${S.kanal.toUpperCase()}` : "BUFFER_API_KEY";
     k.zeichnen();
@@ -684,6 +687,13 @@ const SEITEN = {
         ${S.kanal ? `<div class="klein" style="margin-top:8px">Hochgeladen wird über den eigenen Buffer-Zugang von „${esc(kanalName())}“.
           Dafür muss der Schlüssel <b>${esc(schluessel)}</b> bei GitHub (Settings → Secrets → Actions) und in <b>schluessel.env</b> auf dem Laptop stehen.
           Fehlt er, lädt der Bot für diesen Kanal nichts hoch.</div>` : ""}
+      </div>
+      <div class="karte">
+        <div class="schalter"><div><b>🤖 Automatisieren</b>
+          <div class="klein">An = keine Freigabe mehr für Ideen, Läufe und Rohschnitte. Der Laptop baut selbst nach,
+          wenn der Vorrat knapp wird. Was der Kritiker genehmigt, wird direkt fertig gerendert und nach dem Wochenplan hochgeladen.</div></div>
+          <input type="checkbox" id="automatisch" ${automatisch ? "checked" : ""}></div>
+        ${automatisch ? `<div class="klein" style="margin-top:6px">✅ Läuft automatisch. Videos unter der Kritiker-Latte werden nie hochgeladen.</div>` : ""}
       </div>
       <div class="karte">
         <b>🔔 Handy-Benachrichtigung</b>
@@ -709,8 +719,12 @@ const SEITEN = {
         <div class="klein">Verbunden mit <b>${esc(S.repo)}</b></div>
         <div class="zeile"><button class="b nein" id="abmelden">Abmelden (Token von diesem Handy löschen)</button></div>
       </div>`;
-    const ersetze = (text, k, v, zitat) => text.replace(new RegExp(`^(${k}:\\s*)("?)[^"\\n#]*?("?)(\\s*#.*)?$`, "m"),
-      (_, a, _q1, _q2, kommentar = "") => `${a}${zitat ? `"${v.replace(/"/g, "'")}"` : v}${kommentar}`);
+    const ersetze = (text, k, v, zitat) => {
+      const neu = zitat ? `"${v.replace(/"/g, "'")}"` : v;
+      const muster = new RegExp(`^(${k}:\\s*)("?)[^"\\n#]*?("?)(\\s*#.*)?$`, "m");
+      if (!muster.test(text)) return text.replace(/\n*$/, "\n") + `${k}: ${neu}\n`;  // Schlüssel fehlt noch: unten anhängen
+      return text.replace(muster, (_, a, _q1, _q2, kommentar = "") => `${a}${neu}${kommentar}`);
+    };
     const speichere = async (aenderungen, msg) => {
       const frisch = await dateiLesen(K("config.yaml"));
       let t = frisch.text;
@@ -721,7 +735,18 @@ const SEITEN = {
     $("#hochladen").onchange = async e => {
       const an = e.target.checked;
       if (an && !confirm(`Ab jetzt werden Videos von „${kanalName()}“ wirklich auf TikTok, Instagram und YouTube eingeplant. Einschalten?`)) { e.target.checked = false; return; }
-      try { await speichere([["hochladen", String(an), false]], `App: hochladen = ${an}`); }
+      try {
+        // Veröffentlichen aus = Automatik auch aus (sonst würde fertig gerendert, aber nie hochgeladen)
+        await speichere([["hochladen", String(an), false], ...(!an && $("#automatisch").checked ? [["automatisch", "false", false]] : [])], `App: hochladen = ${an}`);
+        if (!an && $("#automatisch").checked) zeige("einstellungen", { frisch: true });
+      }
+      catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
+    };
+    $("#automatisch").onchange = async e => {
+      const an = e.target.checked;
+      if (an && !$("#hochladen").checked) { e.target.checked = false; return toast("Schalte zuerst „Videos veröffentlichen“ ein.", true); }
+      if (an && !confirm(`„${kanalName()}“ automatisieren?\n\nAb jetzt baut der Laptop selbst Videos, rendert genehmigte Rohschnitte ohne deine Freigabe fertig und plant sie auf TikTok, Instagram und YouTube ein.`)) { e.target.checked = false; return; }
+      try { await speichere([["automatisch", String(an), false]], `App: automatisch = ${an}`); zeige("einstellungen", { frisch: true }); }
       catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
     };
     $("#speichern").onclick = async e => {
@@ -842,12 +867,32 @@ function beispieleHtml() {
       <div class="balken klein-balken"><div style="width:${Math.min(100, n / BEISPIELE_MINDESTENS * 100)}%"></div></div>
       <div class="zeile"><input id="beispielLink" type="url" inputmode="url" placeholder="https://www.youtube.com/shorts/…" autocapitalize="off" autocorrect="off" style="flex:1;min-width:0">
         <button class="b ok" id="beispielDazu">＋</button></div>
+      ${!fehlen ? `<div class="zeile"><button class="b haupt" id="videotypStart" ${S.videotypLaeuft ? "disabled" : ""}>${S.videotypLaeuft ? "⏳ Der Bot schaut sich die Beispiele an …" : S.videotyp ? "🔍 Videotyp neu erkennen" : "🔍 Videotyp erkennen"}</button></div>` : ""}
       ${liste.map((x, i) => `<div class="beispiel">
           <a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(marke[x.plattform] || "Link")}</a>
           <span class="klein">${esc(x.link.replace(/^https?:\/\/(www\.)?/, "").slice(0, 46))}</span>
           ${st[x.status] ? `<span class="status s-${st[x.status][0]}">${st[x.status][1]}</span>` : ""}
           <button class="b nein klein-b" data-bweg="${i}" aria-label="Entfernen">✕</button>
         </div>`).join("")}
+    </div>
+    ${S.videotyp ? videotypHtml(S.videotyp) : ""}`;
+}
+function videotypHtml(p) {
+  const u = p.umsetzbarkeit || {}, st = p.stimme || {};
+  return `<div class="karte">
+      <div class="schalter"><b>🎯 ${esc(p.name || "Videotyp")}</b><span class="klein">${esc(p.aktualisiert || "")}</span></div>
+      <p style="margin:6px 0">${esc(p.kurz || "")}</p>
+      ${u.note ? `<div class="klein">So nah kommt der Bot heran: <b>${esc(u.note)}/10</b></div>` : ""}
+      <details><summary>Mehr dazu</summary>
+        ${p.thema ? `<label>Thema</label><div class="klein">${esc(p.thema)}</div>` : ""}
+        ${p.zielgruppe ? `<label>Zielgruppe</label><div class="klein">${esc(p.zielgruppe)}</div>` : ""}
+        ${p.aufbau ? `<label>Aufbau</label><div class="klein">${esc(p.aufbau)}</div>` : ""}
+        ${(p.hook_regeln || []).length ? `<label>Hooks</label><ul class="klein">${p.hook_regeln.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}
+        ${st.openai_stimme ? `<label>Stimme</label><div class="klein">${esc(st.openai_stimme)}${st.anweisung ? ": " + esc(st.anweisung) : ""}</div>` : ""}
+        ${u.passt ? `<label>Was gut klappt</label><div class="klein">${esc(u.passt)}</div>` : ""}
+        ${u.fehlt ? `<label>Was nicht geht</label><div class="klein">${esc(u.fehlt)}</div>` : ""}
+        <p class="klein">Was du unter „Mehr“ selbst einstellst (Thema, Stimme …), hat immer Vorrang.</p>
+      </details>
     </div>`;
 }
 function beispieleAktivieren() {
@@ -860,11 +905,30 @@ function beispieleAktivieren() {
     beispieleAendern(l => l.push({ link, plattform, hinzugefuegt: new Date().toISOString().slice(0, 10), status: "neu" }), "App: Beispielvideo hinzugefügt");
   };
   $("#beispielDazu").onclick = dazu;
+  if ($("#videotypStart")) $("#videotypStart").onclick = videotypStarten;
   $("#beispielLink").onkeydown = e => { if (e.key === "Enter") dazu(); };
   document.querySelectorAll("[data-bweg]").forEach(b => b.onclick = () => {
     const link = S.beispiele[b.dataset.bweg].link;
     beispieleAendern(l => { const i = l.findIndex(x => x.link === link); if (i >= 0) l.splice(i, 1); }, "App: Beispielvideo entfernt");
   });
+}
+// Laptop online: dort (kann auch TikTok/Instagram laden). Sonst bei GitHub (YouTube klappt sicher).
+async function videotypStarten() {
+  S.videotypLaeuft = true;
+  ideenZeichnen();
+  try {
+    await laptopLaden();
+    if (laptopOnline()) {
+      await laptopAuftrag({ art: "videotyp" });
+      toast("Der Laptop schaut sich die Beispiele an. Dauert ein paar Minuten, du bekommst eine Meldung.");
+    } else {
+      await gh(`/repos/${S.repo}/actions/workflows/videotyp.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: mitKanal({}) } });
+      toast("Läuft bei GitHub (Laptop ist offline). Dauert ein paar Minuten.");
+    }
+  } catch (e) {
+    toast("Start fehlgeschlagen: " + e.message, true);
+  }
+  setTimeout(() => { S.videotypLaeuft = false; if (S.tab === "ideen") zeige("ideen", { frisch: true }); }, 4 * 60 * 1000);
 }
 function beispieleAendern(aenderung, nachricht) {
   // wie bei den Ideen: sofort anzeigen, dann speichern (bei Konflikt frisch laden und nochmal anwenden)
@@ -1037,7 +1101,7 @@ async function laptopAuftrag(auftrag) {  // ein Auftrag oder eine Liste (wird in
     catch (e) { if ((e.status !== 409 && e.status !== 422) || versuch === 2) throw e; }
   }
 }
-const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", stile_loeschen: "Neon/Karte löschen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung", auffrischen: "Auf neuesten Stand" };
+const AUFTRAG_NAMEN = { videotyp: "Videotyp erkennen", loeschen: "Löschen", aufraeumen: "Aufräumen", stile_loeschen: "Neon/Karte löschen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung", auffrischen: "Auf neuesten Stand" };
 
 // ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
 async function neuesteAuswertung(k = null) {

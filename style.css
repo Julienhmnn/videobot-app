@@ -123,3 +123,20 @@ ul{padding-left:20px}
 .balken.klein-balken{height:9px;border-width:1.5px}
 .idee-titel,.karte > b:first-child{display:block;font:600 18.5px/1.25 var(--titel);letter-spacing:-.01em}
 .zeile + .klein{margin-top:10px}
+
+/* Kanal-Umschalter */
+.marke{cursor:pointer}
+.marke small span{font-size:10px;margin-left:2px}
+.marke .logo-b{display:grid;place-items:center;background:var(--akzent);font:600 24px/1 var(--titel);color:var(--tinte)}
+.marke .logo[hidden]{display:none}
+#kanalWahl{position:sticky;top:calc(env(safe-area-inset-top) + 66px);z-index:6;margin:0 12px;padding:12px;display:flex;flex-direction:column;gap:8px;
+  background:var(--karte);border:2px solid var(--tinte);border-radius:16px;box-shadow:var(--schatten)}
+#kanalWahl > button{justify-content:flex-start}
+/* weiterer Kanal: eigene Farben, damit man nie im falschen Kanal freigibt */
+html.zweitkanal{--akzent:#7fd6f5;--rot:#7b4ce0;--bg:#eef2f7;--linie:#cdd8e6}
+html.zweitkanal .balken > div{background:repeating-linear-gradient(-45deg,#7b4ce0 0 8px,#9b78ec 8px 16px)}
+/* Beispielvideos */
+.beispiel{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px dashed var(--linie)}
+.beispiel:first-of-type{margin-top:10px}
+.beispiel .klein{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.klein-b{padding:3px 9px;font-size:13px;border-radius:9px;box-shadow:1px 2px 0 var(--tinte)}

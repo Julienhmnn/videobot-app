@@ -690,6 +690,11 @@ const SEITEN = {
           Dafür muss der Schlüssel <b>${esc(schluessel)}</b> bei GitHub (Settings → Secrets → Actions) und in <b>schluessel.env</b> auf dem Laptop stehen.
           Fehlt er, lädt der Bot für diesen Kanal nichts hoch.</div>` : ""}
       </div>
+      ${S.kanal ? `<div class="karte">
+        <label>Sprache der Videos</label>
+        <select id="sprache">${["Deutsch", "Englisch"].map(s => `<option ${(wert("sprache") || "Deutsch") === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        <div class="klein">Gilt für neue Ideen, Sprechtext, Untertitel, Titel und Hashtags. Schon fertige Rohschnitte bleiben, wie sie sind.</div>
+      </div>` : ""}
       <div class="karte">
         <b>Wo veröffentlichen?</b>
         ${[["tiktok", "TikTok"], ["instagram", "Instagram"], ["youtube", "YouTube"]].map(([id, n]) =>
@@ -741,7 +746,7 @@ const SEITEN = {
     };
     $("#hochladen").onchange = async e => {
       const an = e.target.checked;
-      if (an && !confirm(`Ab jetzt werden Videos von „${kanalName()}“ wirklich auf TikTok, Instagram und YouTube eingeplant. Einschalten?`)) { e.target.checked = false; return; }
+      if (an && !confirm(`Ab jetzt werden Videos von „${kanalName()}“ wirklich auf den gewählten Plattformen eingeplant. Einschalten?`)) { e.target.checked = false; return; }
       try {
         // Veröffentlichen aus = Automatik auch aus (sonst würde fertig gerendert, aber nie hochgeladen)
         await speichere([["hochladen", String(an), false], ...(!an && $("#automatisch").checked ? [["automatisch", "false", false]] : [])], `App: hochladen = ${an}`);
@@ -761,10 +766,15 @@ const SEITEN = {
         toast("Gespeichert ✓");
       } catch (err) { toast("Fehler: " + err.message, true); c.checked = !c.checked; }
     });
+    if ($("#sprache")) $("#sprache").onchange = async e => {
+      const s = e.target.value;
+      try { await speichere([["sprache", s, true], ["trend_sprache", s === "Englisch" ? "en" : "de", true]], `App: Sprache = ${s}`); }
+      catch (err) { toast("Fehler: " + err.message, true); zeige("einstellungen", { frisch: true }); }
+    };
     $("#automatisch").onchange = async e => {
       const an = e.target.checked;
       if (an && !$("#hochladen").checked) { e.target.checked = false; return toast("Schalte zuerst „Videos veröffentlichen“ ein.", true); }
-      if (an && !confirm(`„${kanalName()}“ automatisieren?\n\nAb jetzt baut der Laptop selbst Videos, rendert genehmigte Rohschnitte ohne deine Freigabe fertig und plant sie auf TikTok, Instagram und YouTube ein.`)) { e.target.checked = false; return; }
+      if (an && !confirm(`„${kanalName()}“ automatisieren?\n\nAb jetzt baut der Laptop selbst Videos, rendert genehmigte Rohschnitte ohne deine Freigabe fertig und plant sie auf den gewählten Plattformen ein.`)) { e.target.checked = false; return; }
       try { await speichere([["automatisch", String(an), false]], `App: automatisch = ${an}`); zeige("einstellungen", { frisch: true }); }
       catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
     };

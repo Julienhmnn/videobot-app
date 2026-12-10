@@ -233,7 +233,7 @@ document.addEventListener("visibilitychange", () => {
 const beschaeftigt = () => {
   const a = document.activeElement;
   return !!(a && a.matches && a.matches("#inhalt input, #inhalt textarea, #inhalt select"))
-    || !!document.querySelector("#inhalt video, #inhalt img, #inhalt details[open]");
+    || !!document.querySelector("#inhalt video, #inhalt img:not(.deko), #inhalt details[open]");
 };
 
 S.zeigeNr = 0;
@@ -255,6 +255,8 @@ function lauf(tab, nr, nurCache, nurBeiAenderung) {
 // frisch: gemerkte Daten überspringen (nach eigenen Änderungen). still: nur prüfen, „Lädt …“ nie zeigen.
 async function zeige(tab, { frisch = false, still = false } = {}) {
   const nr = ++S.zeigeNr;
+  const tabs = [...document.querySelectorAll("nav button")].map(b => b.dataset.tab);
+  const richtung = still || tab === S.tab ? 0 : Math.sign(tabs.indexOf(tab) - tabs.indexOf(S.tab));
   S.tab = tab;
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("aktiv", b.dataset.tab === tab));
   $("#titel").textContent = $(`nav button[data-tab="${tab}"]`)?.textContent.trim() || "Videobot";
@@ -266,6 +268,12 @@ async function zeige(tab, { frisch = false, still = false } = {}) {
   }
   if (!sichtbar) $("#inhalt").innerHTML = `<p class="leer">Lädt …</p>`;
   if (!still) window.scrollTo(0, 0);
+  // erst wenn der neue Inhalt steht, sanft hineingleiten (vorher würde der alte Inhalt animiert und dann ersetzt)
+  if (richtung) {
+    const m = $("main");
+    m.classList.remove("rein-links", "rein-rechts"); void m.offsetWidth;
+    m.classList.add(richtung > 0 ? "rein-links" : "rein-rechts");
+  }
   const k = lauf(tab, nr, false, sichtbar);
   try {
     await SEITEN[tab](k);
@@ -292,19 +300,15 @@ const SEITEN = {
   async laeufe(k) {
     // alles gleichzeitig holen statt nacheinander
     const [runsAntwort, , auftraegeDatei] = await Promise.all([
-      gh(`/repos/${S.repo}/actions/runs?per_page=15`, { k }),
+      gh(`/repos/${S.repo}/actions/workflows/woechentlich.yml/runs?per_page=1`, { k }).catch(e => { if (e instanceof Abbruch) throw e; return { workflow_runs: [] }; }),
       laptopLaden(k),
       dateiLesen("auftraege.json", "auftraege", k).catch(() => null),
     ]);
-    const runs = runsAntwort.workflow_runs;
-    const zeile = r => {
-      const s = r.status !== "completed" ? ["laeuft", "läuft …"]
-        : r.conclusion === "success" ? ["freigegeben", "fertig ✓"]
-        : r.conclusion === "skipped" || r.conclusion === "cancelled" ? ["produziert", "abgebrochen"] : ["fehler", "Fehler ✕"];
-      return `<div class="karte"><div class="schalter"><b>${esc(r.name)}</b><span class="status s-${s[0]}">${s[1]}</span></div>
-        <div class="klein">${datumDe(r.created_at)} · ${r.event === "schedule" ? "automatisch" : "von Hand"}</div>
-        <a class="klein" href="${esc(r.html_url)}" target="_blank" rel="noopener">Details auf GitHub</a></div>`;
-    };
+    const letzte = runsAntwort.workflow_runs[0];
+    const auswertungStatus = !letzte ? ""
+      : letzte.status !== "completed" ? `<span class="status s-laeuft">läuft …</span>`
+      : letzte.conclusion === "success" ? `<span class="status s-freigegeben">${datumDe(letzte.created_at)} ✓</span>`
+      : `<a class="status s-fehler" href="${esc(letzte.html_url)}" target="_blank" rel="noopener">Fehler ${datumDe(letzte.created_at)}</a>`;
     let auftraege = [];
     try { auftraege = JSON.parse(auftraegeDatei.text).slice(-5).reverse(); } catch (e) { /* noch keine */ }
     const freigegeben = (S.ideen || []).filter(i => i.status.toLowerCase() === "freigegeben").length;
@@ -327,30 +331,19 @@ const SEITEN = {
         </details>
         ${auftraege.length ? `<h2 style="margin-top:10px">Letzte Aufträge</h2>` + auftraege.map(a => `<div class="schalter klein"><span>${esc(AUFTRAG_NAMEN[a.art] || a.art)}${a.anzahl ? " ×" + esc(a.anzahl) : ""}${a.idee ? ": " + esc(a.idee) : ""} · ${datumDe(a.erstellt)}</span><span class="status s-${(aStatus[a.status] || aStatus.neu)[0]}">${(aStatus[a.status] || aStatus.neu)[1]}</span></div>${a.meldung ? `<div class="klein">⚠️ ${esc(a.meldung)}</div>` : ""}`).join("") : ""}
       </div>
-      <h2>Cloud (ohne Animationen)</h2>
+      <h2>Auswertung</h2>
       <div class="karte">
-        <button class="b" id="jetztVideo">☁️ Video in der Cloud erstellen</button>
-        <details><summary>Testvideo mit eigener Idee</summary>
-          <label>Idee (wird nicht in die Liste übernommen)</label><input id="testIdee">
-          <div class="zeile"><button class="b" id="testStart">Testvideo starten</button></div>
-        </details>
-        <div class="zeile"><button class="b" id="jetztAuswertung">📊 Auswertung jetzt starten</button></div>
-      </div>
-      <h2>Letzte Läufe</h2>
-      ${runs.map(zeile).join("") || `<p class="leer">Noch keine Läufe.</p>`}`;
+        <div class="schalter"><b>📊 Statistik und Helfer</b>${auswertungStatus}</div>
+        <div class="klein" style="margin-top:4px">Holt die Aufrufe von YouTube und schreibt Wochenplan, Profil-Tipps und Antwort-Entwürfe. Läuft von selbst montags und donnerstags.</div>
+        <div class="zeile"><button class="b" id="jetztAuswertung" ${letzte && letzte.status !== "completed" ? "disabled" : ""}>Auswertung jetzt starten</button></div>
+      </div>`;
     const starte = async (datei, inputs, btn) => {
       btn.disabled = true;
       try {
         await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs } });
-        toast("Gestartet! Dauert ca. 3–5 Minuten.");
+        toast("Auswertung gestartet. Dauert ein paar Minuten.");
         setTimeout(() => S.tab === "laeufe" && zeige("laeufe", { frisch: true }), 4000);
       } catch (e) { toast("Start fehlgeschlagen: " + e.message, true); btn.disabled = false; }
-    };
-    $("#jetztVideo").onclick = e => starte("taeglich.yml", { test_idee: "" }, e.target);
-    $("#testStart").onclick = e => {
-      const idee = $("#testIdee").value.trim();
-      if (!idee) return toast("Bitte eine Idee eingeben.", true);
-      starte("taeglich.yml", { test_idee: idee }, e.target);
     };
     $("#jetztAuswertung").onclick = e => starte("woechentlich.yml", {}, e.target);
     const auftrag = async (a, btn, text) => {
@@ -680,7 +673,7 @@ function ideenZeichnen() {
   const gruss = S.ideenLaeuft ? "Ich denke mir gerade neue Ideen aus …"
     : offen ? `${offen === 1 ? "Eine neue Idee wartet" : offen + " neue Ideen warten"} auf dich.` : "Gerade ist alles erledigt. Lust auf neue Ideen?";
   $("#inhalt").innerHTML = `
-    <div class="hallo"><img src="schnipp.jpg" alt=""><div class="blase"><b>Hallo!</b><br>${gruss}</div></div>
+    <div class="hallo"><img class="deko" src="schnipp.jpg" alt=""><div class="blase"><b>Hallo!</b><br>${gruss}</div></div>
     <div class="karte">
       <div class="zeile" style="margin-top:0"><button class="b haupt" id="ideenErstellen" ${S.ideenLaeuft ? "disabled" : ""}>${S.ideenLaeuft ? "⏳ Ideen werden erstellt …" : "✨ Neue Ideen erstellen"}</button>
       <select id="ideenAnzahl" style="width:auto">${[3, 5, 10].map(n => `<option ${n === 5 ? "selected" : ""}>${n}</option>`).join("")}</select></div>
@@ -846,9 +839,10 @@ function laptopFortschritt() {
       <div class="klein" style="opacity:.7">Aktualisiert ${datumDe(l.zeit)}</div>
     </div>`;
 }
-// Fortschritt live nachladen, solange „Läufe“ offen ist (nur der Fortschritt-Block wird neu gezeichnet)
+// Live nachladen: „Läufe“ ganz (Aufträge, Auswertung; neu gezeichnet nur bei Änderungen), bei „Bereit“ nur der Fortschritt
 setInterval(async () => {
-  if (!["laeufe", "bereit"].includes(S.tab) || document.hidden || !$("#lapFortschritt")) return;
+  if (S.tab === "laeufe" && !document.hidden && !$("#tabs").hidden) return zeige("laeufe", { still: true });
+  if (S.tab !== "bereit" || document.hidden || !$("#lapFortschritt")) return;
   try { await laptopLaden(); const el = $("#lapFortschritt"); if (el) el.innerHTML = S.tab === "bereit" && !(S.laptop?.aktuell || "").startsWith("Finales") ? "" : laptopFortschritt(); } catch (e) { /* egal */ }
 }, 30000);
 function laptopOnline() {
@@ -1032,11 +1026,7 @@ document.querySelectorAll("nav button").forEach(b => (b.onclick = () => zeige(b.
     const tabs = [...document.querySelectorAll("nav button")].map(b => b.dataset.tab);
     const neu = tabs[tabs.indexOf(S.tab) + (dx < 0 ? 1 : -1)];
     if (!neu) return;
-    const m = $("main");
-    m.classList.remove("rein-links", "rein-rechts"); void m.offsetWidth;
-    m.classList.add(dx < 0 ? "rein-links" : "rein-rechts");
     zeige(neu);
-    document.querySelector(`nav button[data-tab="${neu}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, { passive: true });
 })();
 $("#neuLaden").onclick = () => (S.token ? zeige(S.tab, { frisch: true }) : anmeldeSeite());

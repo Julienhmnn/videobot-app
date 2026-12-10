@@ -12,6 +12,8 @@ const S = {
   ideen: [],
   plattform: "alle",
   ideenFilter: "Vorschlag",
+  kanal: localStorage.getItem("vb_kanal") || "",  // "" = Weltschnipsel, sonst Kennung eines weiteren Kanals
+  kanaele: [],
 };
 const $ = s => document.querySelector(s);
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -25,6 +27,15 @@ function toast(text, fehler = false) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => (t.hidden = true), fehler ? 6000 : 2500);
 }
+
+// ---------- Kanäle ----------
+// Weltschnipsel benutzt die Dateien wie bisher. Ein weiterer Kanal hat seine unter kanaele/<kennung>/ und eigene
+// Branches vorschau-<kennung> (Videos). Die Laptop-Warteschlange (Branch "auftraege") teilen sich alle Kanäle.
+const K = pfad => S.kanal ? `kanaele/${S.kanal}/${pfad}` : pfad;
+const VB = () => S.kanal ? `vorschau-${S.kanal}` : "vorschau";
+const meinAuftrag = a => (a.kanal || "") === S.kanal;
+const mitKanal = inputs => S.kanal ? { ...inputs, kanal: S.kanal } : inputs;
+const kanalName = () => (S.kanaele.find(x => x.id === S.kanal) || {}).name || (S.kanal || "Weltschnipsel");
 
 // ---------- Zwischenspeicher ----------
 // Jede GitHub-Antwort wird auf dem Handy gemerkt. Ein Reiter erscheint dadurch sofort mit dem letzten Stand,
@@ -196,7 +207,8 @@ function anmeldeSeite(fehler = "") {
 
 async function start(live = false) {
   const pfad = `/repos/${S.repo}`;
-  const setzen = repo => { S.branch = repo.default_branch; $("#marke").textContent = repo.name; };
+  const setzen = repo => { S.branch = repo.default_branch; kanaeleLaden().catch(() => {}); };
+  kanalAnzeigen();
   if (!live && ZS[pfad] && !ZS[pfad].status) {
     // Gemerkten Stand sofort nehmen, im Hintergrund prüfen, ob der Token noch gilt
     setzen(auspacken(ZS[pfad]));
@@ -207,18 +219,99 @@ async function start(live = false) {
   setTimeout(vorladen, 300);
 }
 
+// ---------- Kanal wählen ----------
+// Kanäle = Weltschnipsel + jeder Ordner kanaele/<kennung>/ mit config.yaml (Name steht dort unter kanal_name)
+async function kanaeleLaden() {
+  let ordner = [];
+  try { ordner = (await gh(`/repos/${S.repo}/contents/kanaele?ref=${S.branch}`)).filter(d => d.type === "dir" && /^[a-z][a-z0-9_]{1,29}$/.test(d.name)); }
+  catch (e) { if (e.status !== 404) throw e; }
+  const weitere = await Promise.all(ordner.map(async d => {
+    try {
+      const c = await dateiLesen(`kanaele/${d.name}/config.yaml`);
+      const name = (c.text.match(/^kanal_name:\s*"?([^"\n#]*?)"?\s*(#.*)?$/m) || [])[1] || d.name;
+      return { id: d.name, name };
+    } catch (e) { return null; }
+  }));
+  S.kanaele = [{ id: "", name: "Weltschnipsel" }, ...weitere.filter(Boolean)];
+  if (S.kanal && !S.kanaele.some(x => x.id === S.kanal)) kanalWechseln("");
+  else kanalAnzeigen();
+}
+// Kopf und Farben passend zum Kanal: Weltschnipsel mit Schnipp, jeder weitere Kanal mit eigenem Buchstaben und Farbe
+function kanalAnzeigen() {
+  const name = kanalName();
+  $("#marke").innerHTML = `${esc(name)} <span aria-hidden="true">▾</span>`;
+  document.documentElement.classList.toggle("zweitkanal", !!S.kanal);
+  $("#logoBild").hidden = !!S.kanal;
+  $("#logoBuchstabe").hidden = !S.kanal;
+  $("#logoBuchstabe").textContent = name.trim().charAt(0).toUpperCase() || "?";
+  document.title = S.kanal ? `Videobot · ${name}` : "Videobot";
+}
+function kanalWechseln(id) {
+  if (id === S.kanal) return;
+  S.kanal = id;
+  if (id) localStorage.setItem("vb_kanal", id); else localStorage.removeItem("vb_kanal");
+  Object.assign(S, { ideen: [], ideenSha: null, ideenFilter: "Vorschlag", ideenLaeuft: false, statistik: null });
+  zuletztVorgeladen = 0;
+  kanalAnzeigen();
+  if (!$("#tabs").hidden) { zeige(S.tab); setTimeout(vorladen, 300); }
+}
+function kanalWahlZeigen() {
+  if ($("#kanalWahl")) return $("#kanalWahl").remove();
+  if (!S.kanaele.length) S.kanaele = [{ id: "", name: "Weltschnipsel" }];
+  const box = document.createElement("div");
+  box.id = "kanalWahl";
+  box.innerHTML = S.kanaele.map(x => `<button class="b ${x.id === S.kanal ? "ok" : ""}" data-kanal="${esc(x.id)}">${x.id ? "🎬" : "🌍"} ${esc(x.name)}</button>`).join("")
+    + `<details><summary>＋ Neuen Kanal anlegen</summary>
+        <label>Name (so heißt er in der App)</label><input id="nkName" placeholder="z. B. Fakt-Fabrik">
+        <label>Kennung (klein, ohne Leerzeichen, auch für die Schlüssel)</label><input id="nkId" placeholder="faktfabrik" autocapitalize="off" autocorrect="off">
+        <div class="zeile"><button class="b haupt" id="nkAnlegen">Kanal anlegen</button></div></details>`;
+  $("header").after(box);
+  box.querySelectorAll("[data-kanal]").forEach(b => b.onclick = () => { box.remove(); kanalWechseln(b.dataset.kanal); });
+  $("#nkName").oninput = () => { if (!$("#nkId").dataset.selbst) $("#nkId").value = $("#nkName").value.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, "").slice(0, 30); };
+  $("#nkId").oninput = () => { $("#nkId").dataset.selbst = "1"; };
+  $("#nkAnlegen").onclick = async e => {
+    const name = $("#nkName").value.trim(), id = $("#nkId").value.trim().toLowerCase();
+    if (!name) return toast("Bitte einen Namen eingeben.", true);
+    if (!/^[a-z][a-z0-9_]{1,29}$/.test(id) || id === "weltschnipsel") return toast("Kennung: nur Kleinbuchstaben, Ziffern und _, 2 bis 30 Zeichen.", true);
+    if (S.kanaele.some(x => x.id === id)) return toast("Diesen Kanal gibt es schon.", true);
+    e.target.disabled = true; e.target.textContent = "Wird angelegt …";
+    try {
+      await kanalAnlegen(id, name);
+      box.remove();
+      await kanaeleLaden();
+      kanalWechseln(id);
+      toast(`Kanal „${name}“ angelegt. Trag als Nächstes BUFFER_API_KEY_${id.toUpperCase()} bei GitHub ein.`);
+    } catch (err) { toast("Anlegen fehlgeschlagen: " + err.message, true); e.target.disabled = false; e.target.textContent = "Kanal anlegen"; }
+  };
+}
+async function kanalAnlegen(id, name) {
+  let vorlage;
+  try { vorlage = (await dateiLesen("kanaele/vorlage.yaml")).text; }
+  catch (e) { throw new Error("Die Kanal-Vorlage fehlt im Repo (kanaele/vorlage.yaml). Ist das Kanal-Update schon übernommen?"); }
+  const ordner = `kanaele/${id}`;
+  await dateiSchreiben(`${ordner}/ideen.csv`, SPALTEN.join(",") + "\r\n", undefined, `App: Kanal ${name} angelegt (Ideen)`);
+  await dateiSchreiben(`${ordner}/beispiele.json`, "[]\n", undefined, `App: Kanal ${name} angelegt (Beispiele)`);
+  await dateiSchreiben(`${ordner}/daten/.gitkeep`, "", undefined, `App: Kanal ${name} angelegt (Daten)`);
+  // config.yaml zuletzt: erst damit zählt der Ordner als Kanal
+  await dateiSchreiben(`${ordner}/config.yaml`, vorlage.replace(/^kanal_name:.*$/m, `kanal_name: ${JSON.stringify(name)}`), undefined, `App: Kanal ${name} angelegt`);
+}
+document.addEventListener("click", e => {
+  if (e.target.closest(".marke") && S.token && !$("#tabs").hidden) kanalWahlZeigen();
+  else if ($("#kanalWahl") && !e.target.closest("#kanalWahl")) $("#kanalWahl").remove();
+});
+
 // Daten aller Reiter im Hintergrund holen, damit sie beim Wechseln sofort da sind
 let zuletztVorgeladen = 0;
 function vorladen() {
   if (!S.token || Date.now() - zuletztVorgeladen < 60000) return;
   zuletztVorgeladen = Date.now();
   const leise = p => p.catch(() => {});
-  leise(dateiLesen("ideen.csv"));
+  leise(dateiLesen(K("ideen.csv")));
   leise(gh(`/repos/${S.repo}/actions/runs?per_page=15`));
   leise(dateiLesen("laptop.json", "auftraege"));
   leise(dateiLesen("auftraege.json", "auftraege"));
-  leise(dateiLesen("index.json", "vorschau"));
-  leise(dateiLesen("config.yaml"));
+  leise(dateiLesen("index.json", VB()));
+  leise(dateiLesen(K("config.yaml")));
   leise(neuesteAuswertung().then(d => d && dateiLesen(d.path)));
 }
 
@@ -289,10 +382,14 @@ async function zeige(tab, { frisch = false, still = false } = {}) {
 const SEITEN = {
   // ----- Ideen -----
   async ideen(k) {
-    const d = await dateiLesen("ideen.csv", S.branch, k);
+    const [d, b] = await Promise.all([
+      dateiLesen(K("ideen.csv"), S.branch, k),
+      S.kanal ? dateiLesen(K("beispiele.json"), S.branch, k).catch(e => { if (e instanceof Abbruch) throw e; return null; }) : null,
+    ]);
     k.zeichnen();
     S.ideen = csvLesen(d.text);
     S.ideenSha = d.sha;
+    try { S.beispiele = b ? JSON.parse(b.text) : []; } catch (e) { S.beispiele = []; }
     ideenZeichnen();
   },
 
@@ -310,7 +407,7 @@ const SEITEN = {
       : letzte.conclusion === "success" ? `<span class="status s-freigegeben">${datumDe(letzte.created_at)} ✓</span>`
       : `<a class="status s-fehler" href="${esc(letzte.html_url)}" target="_blank" rel="noopener">Fehler ${datumDe(letzte.created_at)}</a>`;
     let auftraege = [];
-    try { auftraege = JSON.parse(auftraegeDatei.text).slice(-5).reverse(); } catch (e) { /* noch keine */ }
+    try { auftraege = JSON.parse(auftraegeDatei.text).filter(meinAuftrag).slice(-5).reverse(); } catch (e) { /* noch keine */ }
     const freigegeben = (S.ideen || []).filter(i => i.status.toLowerCase() === "freigegeben").length;
     const lapStatus = !S.laptop ? `<span class="status s-produziert">noch nie gestartet</span>`
       : laptopOnline() ? `<span class="status s-freigegeben">${S.laptop.status === "arbeitet" ? "arbeitet …" : "online"}</span>`
@@ -363,7 +460,7 @@ const SEITEN = {
   // ----- Videos -----
   async videos(k) {
     const [index, , auftraegeDatei] = await Promise.all([
-      dateiLesen("index.json", "vorschau", k).catch(e => { if (e.status === 404) return null; throw e; }),
+      dateiLesen("index.json", VB(), k).catch(e => { if (e.status === 404) return null; throw e; }),
       laptopLaden(k),
       dateiLesen("auftraege.json", "auftraege", k).catch(() => null),
     ]);
@@ -375,7 +472,7 @@ const SEITEN = {
     }
     // laufende/wartende „Auf neuesten Stand“-Aufträge, damit der Knopf nicht doppelt gedrückt wird
     const frischt = new Set();
-    try { JSON.parse(auftraegeDatei.text).filter(a => a.art === "auffrischen" && ["neu", "laeuft"].includes(a.status)).forEach(a => frischt.add(a.projekt)); } catch (e) { /* noch keine */ }
+    try { JSON.parse(auftraegeDatei.text).filter(meinAuftrag).filter(a => a.art === "auffrischen" && ["neu", "laeuft"].includes(a.status)).forEach(a => frischt.add(a.projekt)); } catch (e) { /* noch keine */ }
     const kannFrischen = v => S.laptop && v.status === "rohschnitt" && v.projekt;
     const frischKnopf = (v, i) => !kannFrischen(v) ? ""
       : frischt.has(v.projekt) ? `<div class="zeile"><button class="b" disabled>⏳ Wird auf den neuesten Stand gebracht …</button></div>`
@@ -418,7 +515,7 @@ const SEITEN = {
         await laptopAuftrag(a);
         return toast(laptopOnline() ? "Auftrag ist beim Laptop." : "Gespeichert. Der Laptop erledigt das, sobald er online ist.");
       }
-      await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs } });
+      await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: mitKanal(inputs) } });
       toast(text);
     };
     medienAktivieren(liste);
@@ -468,16 +565,16 @@ const SEITEN = {
       try {
         // 1. aus der Vorschau-Liste entfernen
         for (let versuch = 0; versuch < 3; versuch++) {
-          const d = await dateiLesen("index.json", "vorschau");
+          const d = await dateiLesen("index.json", VB());
           // nur ein kleiner Merker bleibt (ohne Video), damit der Laptop es nicht wieder hochlädt
           const alle = JSON.parse(d.text).map(x => x.datei === v.datei ? { datei: x.datei, projekt: x.projekt, datum: x.datum, status: "verworfen" } : x);
-          try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, `App: ${v.titel} gelöscht`, "vorschau"); break; }
+          try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, `App: ${v.titel} gelöscht`, VB()); break; }
           catch (err) { if ((err.status !== 409 && err.status !== 422) || versuch === 2) throw err; }
         }
         // 2. die Videodatei selbst löschen
         try {
-          const f = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=vorschau`);
-          await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}`, { methode: "DELETE", body: { message: `App: ${v.datei} gelöscht`, sha: f.sha, branch: "vorschau" } });
+          const f = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=${VB()}`);
+          await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}`, { methode: "DELETE", body: { message: `App: ${v.datei} gelöscht`, sha: f.sha, branch: VB() } });
         } catch (err) { if (err.status !== 404) console.warn(err); }
         // 3. Projektdateien (GitHub-Branch "projekte" und Laptop) löscht der Laptop
         if (v.projekt) { try { await laptopAuftrag({ art: "loeschen", projekt: v.projekt, idee: v.titel }); } catch (err) { console.warn(err); } }
@@ -491,14 +588,14 @@ const SEITEN = {
   // ----- Bereit (freigegebene Videos: rendern & einplanen) -----
   async bereit(k) {
     const [index, , auftraegeDatei] = await Promise.all([
-      dateiLesen("index.json", "vorschau", k).catch(e => { if (e.status === 404) return null; throw e; }),
+      dateiLesen("index.json", VB(), k).catch(e => { if (e.status === 404) return null; throw e; }),
       laptopLaden(k),
       dateiLesen("auftraege.json", "auftraege", k).catch(() => null),
     ]);
     const alle = index ? JSON.parse(index.text) : [];
     // Laptop-Aufträge mitlesen: hat ein Video schon einen Render-Auftrag, gehört es nach „Wird gerendert“
     let auftraege = [];
-    try { auftraege = JSON.parse(auftraegeDatei.text); } catch (e) { /* noch keine */ }
+    try { auftraege = JSON.parse(auftraegeDatei.text).filter(meinAuftrag); } catch (e) { /* noch keine */ }
     const renderAuftrag = {};
     for (const a of auftraege) if (a.art === "final" && a.projekt && ["neu", "laeuft"].includes(a.status)) renderAuftrag[a.projekt] = a;
     const liste = alle.filter(v => IM_BEREIT_REITER.includes(v.status)).map(v =>
@@ -530,7 +627,7 @@ const SEITEN = {
     const rendern = async v => {
       if (renderAuftrag[v.projekt]) return;  // hat schon einen Render-Auftrag
       if (S.laptop) await laptopAuftrag({ art: "final", projekt: v.projekt, idee: v.titel });
-      else await gh(`/repos/${S.repo}/actions/workflows/final.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: { projekt_id: v.projekt } } });
+      else await gh(`/repos/${S.repo}/actions/workflows/final.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: mitKanal({ projekt_id: v.projekt }) } });
       await vorschauSetzen(v.datei, e => { e.status = "rendert"; e.render_start = new Date().toISOString(); }, `App: ${v.titel} wird gerendert`);
     };
     document.querySelectorAll("[data-render]").forEach(b => b.onclick = async () => {
@@ -573,16 +670,20 @@ const SEITEN = {
 
   // ----- Einstellungen -----
   async einstellungen(k) {
-    const [d] = await Promise.all([dateiLesen("config.yaml", S.branch, k), laptopLaden(k)]);
+    const [d] = await Promise.all([dateiLesen(K("config.yaml"), S.branch, k), laptopLaden(k)]);
     const wert = (k) => (d.text.match(new RegExp(`^${k}:\\s*"?([^"\\n#]*?)"?\\s*(#.*)?$`, "m")) || [])[1] || "";
     const hochladen = wert("hochladen") === "true";
     const ntfy = S.laptop && S.laptop.ntfy;
+    const schluessel = S.kanal ? `BUFFER_API_KEY_${S.kanal.toUpperCase()}` : "BUFFER_API_KEY";
     k.zeichnen();
     $("#inhalt").innerHTML = `
       <div class="karte">
         <div class="schalter"><div><b>Videos veröffentlichen</b>
           <div class="klein">Aus = nur Testvideos, nichts geht online</div></div>
           <input type="checkbox" id="hochladen" ${hochladen ? "checked" : ""}></div>
+        ${S.kanal ? `<div class="klein" style="margin-top:8px">Hochgeladen wird über den eigenen Buffer-Zugang von „${esc(kanalName())}“.
+          Dafür muss der Schlüssel <b>${esc(schluessel)}</b> bei GitHub (Settings → Secrets → Actions) und in <b>schluessel.env</b> auf dem Laptop stehen.
+          Fehlt er, lädt der Bot für diesen Kanal nichts hoch.</div>` : ""}
       </div>
       <div class="karte">
         <b>🔔 Handy-Benachrichtigung</b>
@@ -602,7 +703,7 @@ const SEITEN = {
         <label>Nische: YouTube-Kanäle (mit Komma trennen)</label><input id="nische_youtube" placeholder="@kanal1, @kanal2" autocapitalize="off" value="${esc(wert("nische_youtube"))}">
         <label>Dein eigener YouTube-Kanal (für Antwort-Entwürfe)</label><input id="mein_youtube" placeholder="@deinkanal" autocapitalize="off" value="${esc(wert("mein_youtube"))}">
         <div class="zeile"><button class="b ok" id="speichern">Speichern</button></div>
-        <p class="klein">Weitere Einstellungen (Stimme, Länge, Plattformen …) findest du in config.yaml auf GitHub.</p>
+        <p class="klein">Weitere Einstellungen (Stimme, Länge, Plattformen …) findest du in ${esc(K("config.yaml"))} auf GitHub.</p>
       </div>
       <div class="karte">
         <div class="klein">Verbunden mit <b>${esc(S.repo)}</b></div>
@@ -611,15 +712,15 @@ const SEITEN = {
     const ersetze = (text, k, v, zitat) => text.replace(new RegExp(`^(${k}:\\s*)("?)[^"\\n#]*?("?)(\\s*#.*)?$`, "m"),
       (_, a, _q1, _q2, kommentar = "") => `${a}${zitat ? `"${v.replace(/"/g, "'")}"` : v}${kommentar}`);
     const speichere = async (aenderungen, msg) => {
-      const frisch = await dateiLesen("config.yaml");
+      const frisch = await dateiLesen(K("config.yaml"));
       let t = frisch.text;
       for (const [k, v, z] of aenderungen) t = ersetze(t, k, v, z);
-      await dateiSchreiben("config.yaml", t, frisch.sha, msg);
+      await dateiSchreiben(K("config.yaml"), t, frisch.sha, msg);
       toast("Gespeichert ✓");
     };
     $("#hochladen").onchange = async e => {
       const an = e.target.checked;
-      if (an && !confirm("Ab jetzt werden Videos wirklich auf TikTok, Instagram und YouTube eingeplant. Einschalten?")) { e.target.checked = false; return; }
+      if (an && !confirm(`Ab jetzt werden Videos von „${kanalName()}“ wirklich auf TikTok, Instagram und YouTube eingeplant. Einschalten?`)) { e.target.checked = false; return; }
       try { await speichere([["hochladen", String(an), false]], `App: hochladen = ${an}`); }
       catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
     };
@@ -673,7 +774,7 @@ function ideenZeichnen() {
   const gruss = S.ideenLaeuft ? "Ich denke mir gerade neue Ideen aus …"
     : offen ? `${offen === 1 ? "Eine neue Idee wartet" : offen + " neue Ideen warten"} auf dich.` : "Gerade ist alles erledigt. Lust auf neue Ideen?";
   $("#inhalt").innerHTML = `
-    <div class="hallo"><img class="deko" src="schnipp.jpg" alt=""><div class="blase"><b>Hallo!</b><br>${gruss}</div></div>
+    ${S.kanal ? beispieleHtml() : `<div class="hallo"><img class="deko" src="schnipp.jpg" alt=""><div class="blase"><b>Hallo!</b><br>${gruss}</div></div>`}
     <div class="karte">
       <div class="zeile" style="margin-top:0"><button class="b haupt" id="ideenErstellen" ${S.ideenLaeuft ? "disabled" : ""}>${S.ideenLaeuft ? "⏳ Ideen werden erstellt …" : "✨ Neue Ideen erstellen"}</button>
       <select id="ideenAnzahl" style="width:auto">${[3, 5, 10].map(n => `<option ${n === 5 ? "selected" : ""}>${n}</option>`).join("")}</select></div>
@@ -693,12 +794,13 @@ function ideenZeichnen() {
       </div>`).join("") || `<p class="leer">Hier ist gerade nichts.</p>`}
     <h2>Eigene Idee</h2>
     <div class="karte">
-      <textarea id="neueIdee" placeholder="z. B. Warum Gähnen ansteckend ist"></textarea>
+      <textarea id="neueIdee" placeholder="${S.kanal ? "Deine Idee für diesen Kanal" : "z. B. Warum Gähnen ansteckend ist"}"></textarea>
       <div class="zeile"><button class="b ok" id="neuFrei">Hinzufügen und freigeben</button>
       <button class="b" id="neuVorschlag">Nur als Vorschlag</button></div>
     </div>
     <div class="zeile"><button class="b" id="alleFrei" ${anzahl("Vorschlag") ? "" : "hidden"}>Alle Vorschläge freigeben</button></div>`;
   document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.ideenFilter = b.dataset.f; ideenZeichnen(); });
+  if (S.kanal) beispieleAktivieren();
   $("#ideenErstellen").onclick = () => neueIdeenErstellen($("#ideenAnzahl").value);
   document.querySelectorAll("[data-gehe]").forEach(b => b.onclick = () => zeige(b.dataset.gehe));
   document.querySelectorAll("[data-id]").forEach(b => b.onclick = () =>
@@ -718,15 +820,85 @@ function ideenZeichnen() {
     ideenAendern(l => l.forEach(i => { if (i.status.toLowerCase() === "vorschlag") i.status = "freigegeben"; }), "App: alle Vorschläge freigegeben");
 }
 
+// ---------- Beispielvideos (nur weitere Kanäle): Links sammeln, ab 5 erkennt der Bot den Videotyp ----------
+const BEISPIELE_MINDESTENS = 5;
+function plattformVon(link) {
+  try {
+    const h = new URL(link).hostname.replace(/^www\.|^m\.|^vm\./, "");
+    return /youtube\.com$|youtu\.be$/.test(h) ? "youtube" : /tiktok\.com$/.test(h) ? "tiktok" : /instagram\.com$/.test(h) ? "instagram" : "";
+  } catch (e) { return null; }
+}
+function beispieleHtml() {
+  const liste = S.beispiele || [];
+  const n = liste.length, fehlen = Math.max(0, BEISPIELE_MINDESTENS - n);
+  const marke = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" };
+  const st = { analysiert: ["freigegeben", "angesehen ✓"], "nicht lesbar": ["fehler", "nicht lesbar"] };
+  return `
+    <div class="karte beispiele">
+      <div class="schalter"><b>🎞 Beispielvideos</b><span class="status ${fehlen ? "s-laeuft" : "s-freigegeben"}">${n} von ${BEISPIELE_MINDESTENS}</span></div>
+      <div class="klein" style="margin-top:4px">${fehlen
+        ? `Füge Links zu Videos ein, die so sind, wie deine werden sollen. Noch ${fehlen === 1 ? "ein Beispiel" : fehlen + " Beispiele"}, dann erkennt der Bot den Videotyp.`
+        : "Genug Beispiele. Der Bot kann daraus den Videotyp erkennen. Mehr Beispiele machen das Bild genauer."}</div>
+      <div class="balken klein-balken"><div style="width:${Math.min(100, n / BEISPIELE_MINDESTENS * 100)}%"></div></div>
+      <div class="zeile"><input id="beispielLink" type="url" inputmode="url" placeholder="https://www.youtube.com/shorts/…" autocapitalize="off" autocorrect="off" style="flex:1;min-width:0">
+        <button class="b ok" id="beispielDazu">＋</button></div>
+      ${liste.map((x, i) => `<div class="beispiel">
+          <a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(marke[x.plattform] || "Link")}</a>
+          <span class="klein">${esc(x.link.replace(/^https?:\/\/(www\.)?/, "").slice(0, 46))}</span>
+          ${st[x.status] ? `<span class="status s-${st[x.status][0]}">${st[x.status][1]}</span>` : ""}
+          <button class="b nein klein-b" data-bweg="${i}" aria-label="Entfernen">✕</button>
+        </div>`).join("")}
+    </div>`;
+}
+function beispieleAktivieren() {
+  const dazu = async () => {
+    const link = $("#beispielLink").value.trim();
+    const plattform = plattformVon(link);
+    if (plattform === null || !/^https:\/\//.test(link)) return toast("Bitte einen ganzen Link einfügen (beginnt mit https://).", true);
+    if (!plattform) toast("Am besten klappen Links von YouTube, TikTok oder Instagram.", true);
+    if ((S.beispiele || []).some(x => x.link === link)) return toast("Diesen Link hast du schon eingefügt.", true);
+    beispieleAendern(l => l.push({ link, plattform, hinzugefuegt: new Date().toISOString().slice(0, 10), status: "neu" }), "App: Beispielvideo hinzugefügt");
+  };
+  $("#beispielDazu").onclick = dazu;
+  $("#beispielLink").onkeydown = e => { if (e.key === "Enter") dazu(); };
+  document.querySelectorAll("[data-bweg]").forEach(b => b.onclick = () => {
+    const link = S.beispiele[b.dataset.bweg].link;
+    beispieleAendern(l => { const i = l.findIndex(x => x.link === link); if (i >= 0) l.splice(i, 1); }, "App: Beispielvideo entfernt");
+  });
+}
+function beispieleAendern(aenderung, nachricht) {
+  // wie bei den Ideen: sofort anzeigen, dann speichern (bei Konflikt frisch laden und nochmal anwenden)
+  aenderung(S.beispiele = S.beispiele || []);
+  if (S.tab === "ideen") ideenZeichnen();
+  const pfad = K("beispiele.json");
+  speichertGerade = speichertGerade.then(async () => {
+    for (let versuch = 0; versuch < 3; versuch++) {
+      try {
+        let liste = [], sha;
+        try { const d = await dateiLesen(pfad); liste = JSON.parse(d.text); sha = d.sha; }
+        catch (e) { if (e.status !== 404) throw e; }
+        aenderung(liste);
+        await dateiSchreiben(pfad, JSON.stringify(liste, null, 2) + "\n", sha, nachricht);
+        if (pfad === K("beispiele.json")) { S.beispiele = liste; if (S.tab === "ideen") ideenZeichnen(); }
+        toast("Gespeichert ✓");
+        return;
+      } catch (e) {
+        if (e.status !== 409 && e.status !== 422) { toast("Speichern fehlgeschlagen: " + e.message, true); return; }
+      }
+    }
+    toast("Speichern fehlgeschlagen, bitte neu laden.", true);
+  });
+}
+
 let speichertGerade = Promise.resolve();
 // Knopf „Neue Ideen erstellen“: startet den Workflow ideen.yml und wartet, bis ideen.csv sich ändert.
 async function neueIdeenErstellen(anzahl) {
   if (S.ideenLaeuft) return;
-  const vorher = S.ideenSha;
+  const vorher = S.ideenSha, kanalVorher = S.kanal;
   S.ideenLaeuft = true;
   if (S.tab === "ideen") ideenZeichnen();
   try {
-    await gh(`/repos/${S.repo}/actions/workflows/ideen.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: { anzahl: String(anzahl || 5) } } });
+    await gh(`/repos/${S.repo}/actions/workflows/ideen.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: mitKanal({ anzahl: String(anzahl || 5) }) } });
     toast("Ideen werden erstellt. Dauert ca. 1–2 Minuten.");
   } catch (e) {
     S.ideenLaeuft = false;
@@ -736,8 +908,9 @@ async function neueIdeenErstellen(anzahl) {
   const ende = Date.now() + 5 * 60 * 1000;
   while (Date.now() < ende) {
     await new Promise(r => setTimeout(r, 15000));
+    if (S.kanal !== kanalVorher) { S.ideenLaeuft = false; return; }  // inzwischen anderer Kanal gewählt
     try {
-      const d = await dateiLesen("ideen.csv");
+      const d = await dateiLesen(K("ideen.csv"));
       if (d.sha !== vorher) {
         const alteIds = new Set((S.ideen || []).map(i => i.id));
         S.ideen = csvLesen(d.text); S.ideenSha = d.sha;
@@ -757,13 +930,16 @@ function ideenAendern(aenderung, nachricht) {
   // Änderung sofort anzeigen, dann bei GitHub speichern (bei Konflikt neu laden und nochmal anwenden)
   if (S.ideen) aenderung(S.ideen);
   if (S.tab === "ideen" && S.ideen) ideenZeichnen();
+  const pfad = K("ideen.csv");  // jetzt festhalten: wird inzwischen der Kanal gewechselt, landet es trotzdem im richtigen
   speichertGerade = speichertGerade.then(async () => {
     for (let versuch = 0; versuch < 3; versuch++) {
       try {
-        const frisch = await dateiLesen("ideen.csv");
+        const frisch = await dateiLesen(pfad);
         const liste = csvLesen(frisch.text);
         aenderung(liste);
-        S.ideenSha = await dateiSchreiben("ideen.csv", csvSchreiben(liste), frisch.sha, nachricht);
+        const sha = await dateiSchreiben(pfad, csvSchreiben(liste), frisch.sha, nachricht);
+        if (pfad !== K("ideen.csv")) { toast("Gespeichert ✓"); return; }
+        S.ideenSha = sha;
         S.ideen = liste;
         if (S.tab === "ideen") ideenZeichnen();
         toast("Gespeichert ✓");
@@ -787,12 +963,12 @@ const IM_BEREIT_REITER = ["bereit", "rendert", "final"];
 // Einen Eintrag in vorschau/index.json ändern (mit Wiederholung, falls gleichzeitig jemand anderes schreibt)
 async function vorschauSetzen(datei, aenderung, nachricht) {
   for (let versuch = 0; versuch < 3; versuch++) {
-    const d = await dateiLesen("index.json", "vorschau");
+    const d = await dateiLesen("index.json", VB());
     const alle = JSON.parse(d.text);
     const e = alle.find(x => x.datei === datei);
     if (!e) throw new Error("Video nicht mehr in der Liste");
     aenderung(e);
-    try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, nachricht, "vorschau"); return; }
+    try { await dateiSchreiben("index.json", JSON.stringify(alle, null, 2), d.sha, nachricht, VB()); return; }
     catch (err) { if ((err.status !== 409 && err.status !== 422) || versuch === 2) throw err; }
   }
 }
@@ -803,7 +979,7 @@ function medienAktivieren(liste) {
     const v = liste[btn.dataset.i];
     btn.disabled = true; btn.textContent = "Lädt …";
     try {
-      const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=vorschau`, { roh: true });
+      const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.datei)}?ref=${VB()}`, { roh: true });
       const url = URL.createObjectURL(await r.blob());
       $("#player" + btn.dataset.i).innerHTML = `<video src="${url}" controls playsinline autoplay></video>`;
     } catch (e) { toast("Video konnte nicht geladen werden: " + e.message, true); btn.disabled = false; btn.textContent = "▶ Video laden"; }
@@ -812,7 +988,7 @@ function medienAktivieren(liste) {
     const v = liste[btn.dataset.cover];
     btn.disabled = true; btn.textContent = "Lädt …";
     try {
-      const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.bild)}?ref=vorschau`, { roh: true });
+      const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(v.bild)}?ref=${VB()}`, { roh: true });
       const url = URL.createObjectURL(await r.blob());
       $("#cover" + btn.dataset.cover).innerHTML = `<a href="${url}" download="${esc(v.bild)}"><img src="${url}" alt="Vorschaubild" style="width:100%;max-width:270px;border-radius:12px"></a>
         <div class="klein">Antippen zum Speichern, z. B. für YouTube.</div>`;
@@ -854,7 +1030,8 @@ async function laptopAuftrag(auftrag) {  // ein Auftrag oder eine Liste (wird in
     let liste = [], sha;
     try { const d = await dateiLesen("auftraege.json", "auftraege"); liste = JSON.parse(d.text); sha = d.sha; }
     catch (e) { if (e.status === 404) throw new Error("Der Laptop-Wächter wurde noch nie gestartet."); throw e; }
-    neue.forEach((a, n) => liste.push({ id: Date.now().toString(36) + (n ? "-" + n : ""), status: "neu", erstellt: new Date().toISOString(), ...a }));
+    neue.forEach((a, n) => liste.push({ id: Date.now().toString(36) + (n ? "-" + n : ""), status: "neu", erstellt: new Date().toISOString(),
+      ...(S.kanal ? { kanal: S.kanal } : {}), ...a }));
     liste = liste.slice(-Math.max(30, neue.length + 10));
     try { await dateiSchreiben("auftraege.json", JSON.stringify(liste, null, 2), sha, `App: Auftrag ${neue[0].art}${neue.length > 1 ? " ×" + neue.length : ""}`, "auftraege"); return; }
     catch (e) { if ((e.status !== 409 && e.status !== 422) || versuch === 2) throw e; }
@@ -865,7 +1042,7 @@ const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", stile_lo
 // ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
 async function neuesteAuswertung(k = null) {
   let dateien = [];
-  try { dateien = await gh(`/repos/${S.repo}/contents/daten/statistiken?ref=${S.branch}`, { k }); }
+  try { dateien = await gh(`/repos/${S.repo}/contents/${K("daten/statistiken")}?ref=${S.branch}`, { k }); }
   catch (e) { if (e.status !== 404) throw e; }
   return dateien.filter(d => /^\d{4}-\d{2}-\d{2}\.json$/.test(d.name)).sort((a, b) => b.name.localeCompare(a.name))[0] || null;
 }

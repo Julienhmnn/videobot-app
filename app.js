@@ -26,7 +26,73 @@ function toast(text, fehler = false) {
   toast.timer = setTimeout(() => (t.hidden = true), fehler ? 6000 : 2500);
 }
 
-async function gh(pfad, { methode = "GET", body, roh = false } = {}) {
+// ---------- Zwischenspeicher ----------
+// Jede GitHub-Antwort wird auf dem Handy gemerkt. Ein Reiter erscheint dadurch sofort mit dem letzten Stand,
+// danach fragt die App bei GitHub nach, ob sich etwas geändert hat (mit ETag: kostet kaum Daten und kein Limit).
+const ZS_KEY = "vb_zwischenspeicher";
+const ZS = (() => { try { return JSON.parse(localStorage.getItem(ZS_KEY)) || {}; } catch (_) { return {}; } })();
+let zsTimer;
+function zsSpeichern() {
+  clearTimeout(zsTimer);
+  zsTimer = setTimeout(() => {
+    try { localStorage.setItem(ZS_KEY, JSON.stringify(ZS)); }
+    catch (_) { try { localStorage.removeItem(ZS_KEY); } catch (__) { /* egal */ } }
+  }, 400);
+}
+// Wird geworfen, wenn eine Seite nicht (mehr) zeichnen soll: anderer Reiter gewählt, nichts geändert oder noch nichts gemerkt.
+class Abbruch extends Error {}
+const unterwegs = {};
+function holen(pfad) {  // GET mit ETag; gleichzeitige Anfragen an dieselbe Adresse teilen sich eine
+  if (!unterwegs[pfad]) unterwegs[pfad] = (async () => {
+    const alt = ZS[pfad];
+    const r = await fetch(API + pfad, {
+      cache: "no-store",
+      headers: {
+        Authorization: "Bearer " + S.token,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(alt && alt.etag ? { "If-None-Match": alt.etag } : {}),
+      },
+    });
+    if (r.status === 304 && alt) return { eintrag: alt, neu: false };
+    if (!r.ok && r.status !== 404) {
+      let msg = r.status + "";
+      try { msg += " " + (await r.json()).message; } catch (_) {}
+      const e = new Error(msg);
+      e.status = r.status;
+      throw e;
+    }
+    const text = await r.text();
+    const eintrag = r.ok ? { etag: r.headers.get("ETag") || "", text } : { status: 404, text };
+    const neu = !alt || alt.status !== eintrag.status || alt.text !== text;
+    ZS[pfad] = eintrag;
+    zsSpeichern();
+    return { eintrag, neu };
+  })().finally(() => delete unterwegs[pfad]);
+  return unterwegs[pfad];
+}
+function auspacken(eintrag) {
+  if (eintrag.status === 404) {
+    let msg = "404";
+    try { msg += " " + JSON.parse(eintrag.text).message; } catch (_) {}
+    const e = new Error(msg);
+    e.status = 404;
+    throw e;
+  }
+  return JSON.parse(eintrag.text);
+}
+
+// k = Lauf einer Seite (siehe zeige). k.nurCache: nur Gemerktes nehmen. Sonst live fragen und k.neu setzen, wenn sich etwas geändert hat.
+async function gh(pfad, { methode = "GET", body, roh = false, k = null } = {}) {
+  if (methode === "GET" && !roh) {
+    if (k && k.nurCache) {
+      if (!ZS[pfad]) throw new Abbruch("noch nichts gemerkt");
+      return auspacken(ZS[pfad]);
+    }
+    const { eintrag, neu } = await holen(pfad);
+    if (neu && k) k.neu = true;
+    return auspacken(eintrag);
+  }
   const r = await fetch(API + pfad, {
     method: methode,
     cache: "no-store",
@@ -57,8 +123,8 @@ function textZuB64(text) {
   return btoa(bin);
 }
 
-async function dateiLesen(pfad, ref = S.branch) {
-  const d = await gh(`/repos/${S.repo}/contents/${pfad}?ref=${encodeURIComponent(ref)}`);
+async function dateiLesen(pfad, ref = S.branch, k = null) {
+  const d = await gh(`/repos/${S.repo}/contents/${pfad}?ref=${encodeURIComponent(ref)}`, { k });
   return { text: b64zuText(d.content), sha: d.sha };
 }
 async function dateiSchreiben(pfad, text, sha, nachricht, branch = S.branch) {
@@ -101,6 +167,7 @@ const zahl = v => v == null ? "–" : Number(v) >= 10000 ? (Number(v) / 1000).to
 
 // ---------- Anmeldung ----------
 function anmeldeSeite(fehler = "") {
+  $("#titel").textContent = "Willkommen";
   $("#tabs").hidden = true;
   $("#inhalt").innerHTML = `
     <div class="karte">
@@ -118,7 +185,7 @@ function anmeldeSeite(fehler = "") {
     S.repo = $("#repo").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, "");
     S.token = $("#token").value.trim();
     try {
-      await start();
+      await start(true);
       localStorage.setItem("vb_repo", S.repo);
       localStorage.setItem("vb_token", S.token);
     } catch (e) {
@@ -127,40 +194,109 @@ function anmeldeSeite(fehler = "") {
   };
 }
 
-async function start() {
-  const repo = await gh(`/repos/${S.repo}`);
-  S.branch = repo.default_branch;
-  $("#titel").textContent = repo.name;
+async function start(live = false) {
+  const pfad = `/repos/${S.repo}`;
+  const setzen = repo => { S.branch = repo.default_branch; $("#marke").textContent = repo.name; };
+  if (!live && ZS[pfad] && !ZS[pfad].status) {
+    // Gemerkten Stand sofort nehmen, im Hintergrund prüfen, ob der Token noch gilt
+    setzen(auspacken(ZS[pfad]));
+    gh(pfad).then(setzen).catch(e => { if (e.status === 401) anmeldeSeite("Der Token ist ungültig oder abgelaufen."); });
+  } else setzen(await gh(pfad));
   $("#tabs").hidden = false;
   await zeige(S.tab);
+  setTimeout(vorladen, 300);
 }
 
+// Daten aller Reiter im Hintergrund holen, damit sie beim Wechseln sofort da sind
+let zuletztVorgeladen = 0;
+function vorladen() {
+  if (!S.token || Date.now() - zuletztVorgeladen < 60000) return;
+  zuletztVorgeladen = Date.now();
+  const leise = p => p.catch(() => {});
+  leise(dateiLesen("ideen.csv"));
+  leise(gh(`/repos/${S.repo}/actions/runs?per_page=15`));
+  leise(dateiLesen("laptop.json", "auftraege"));
+  leise(dateiLesen("auftraege.json", "auftraege"));
+  leise(dateiLesen("index.json", "vorschau"));
+  leise(dateiLesen("config.yaml"));
+  leise(neuesteAuswertung().then(d => d && dateiLesen(d.path)));
+}
+
+// Kommt die App aus dem Hintergrund zurück: aktuellen Reiter still prüfen und den Rest vorladen
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !S.token || $("#tabs").hidden) return;
+  if (Date.now() - zuletztVorgeladen > 60000) { zeige(S.tab, { still: true }); vorladen(); }
+});
+
 // ---------- Tabs ----------
-async function zeige(tab) {
+// Nutzer tippt gerade, schaut ein Video oder hat etwas aufgeklappt: dann nicht unter ihm neu zeichnen
+const beschaeftigt = () => {
+  const a = document.activeElement;
+  return !!(a && a.matches && a.matches("#inhalt input, #inhalt textarea, #inhalt select"))
+    || !!document.querySelector("#inhalt video, #inhalt img, #inhalt details[open]");
+};
+
+S.zeigeNr = 0;
+function lauf(tab, nr, nurCache, nurBeiAenderung) {
+  return {
+    tab, nr, nurCache, nurBeiAenderung, neu: false, scroll: null,
+    // vor jedem Zeichnen von #inhalt aufrufen: bricht ab, wenn inzwischen ein anderer Reiter gewählt ist
+    zeichnen() {
+      if (S.tab !== this.tab || S.zeigeNr !== this.nr) throw new Abbruch("veraltet");
+      if (this.nurBeiAenderung) {
+        if (!this.neu || beschaeftigt()) throw new Abbruch("unverändert");
+        this.scroll = window.scrollY;
+      }
+    },
+  };
+}
+
+// Reiter anzeigen. Ablauf: 1. sofort mit gemerkten Daten zeichnen, 2. live nachfragen und nur bei Änderungen neu zeichnen.
+// frisch: gemerkte Daten überspringen (nach eigenen Änderungen). still: nur prüfen, „Lädt …“ nie zeigen.
+async function zeige(tab, { frisch = false, still = false } = {}) {
+  const nr = ++S.zeigeNr;
   S.tab = tab;
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("aktiv", b.dataset.tab === tab));
-  $("#inhalt").innerHTML = `<p class="leer">Lädt …</p>`;
+  $("#titel").textContent = $(`nav button[data-tab="${tab}"]`)?.textContent.trim() || "Videobot";
+  let sichtbar = still;
+  if (!frisch && !still) {
+    try { await SEITEN[tab](lauf(tab, nr, true, false)); sichtbar = true; }
+    catch (e) { /* nichts gemerkt oder Fehler: live laden */ }
+    if (nr !== S.zeigeNr) return;
+  }
+  if (!sichtbar) $("#inhalt").innerHTML = `<p class="leer">Lädt …</p>`;
+  if (!still) window.scrollTo(0, 0);
+  const k = lauf(tab, nr, false, sichtbar);
   try {
-    await SEITEN[tab]();
+    await SEITEN[tab](k);
+    if (k.scroll !== null) window.scrollTo(0, k.scroll);
   } catch (e) {
+    if (e instanceof Abbruch || nr !== S.zeigeNr) return;
     if (e.status === 401) return anmeldeSeite("Der Token ist ungültig oder abgelaufen.");
+    if (sichtbar) return still ? undefined : toast("Keine Verbindung, du siehst den letzten Stand.", true);
     $("#inhalt").innerHTML = `<div class="karte">Fehler: ${esc(e.message)}</div>`;
   }
-  window.scrollTo(0, 0);
 }
 
 const SEITEN = {
   // ----- Ideen -----
-  async ideen() {
-    const d = await dateiLesen("ideen.csv");
+  async ideen(k) {
+    const d = await dateiLesen("ideen.csv", S.branch, k);
+    k.zeichnen();
     S.ideen = csvLesen(d.text);
     S.ideenSha = d.sha;
     ideenZeichnen();
   },
 
   // ----- Läufe -----
-  async laeufe() {
-    const runs = (await gh(`/repos/${S.repo}/actions/runs?per_page=15`)).workflow_runs;
+  async laeufe(k) {
+    // alles gleichzeitig holen statt nacheinander
+    const [runsAntwort, , auftraegeDatei] = await Promise.all([
+      gh(`/repos/${S.repo}/actions/runs?per_page=15`, { k }),
+      laptopLaden(k),
+      dateiLesen("auftraege.json", "auftraege", k).catch(() => null),
+    ]);
+    const runs = runsAntwort.workflow_runs;
     const zeile = r => {
       const s = r.status !== "completed" ? ["laeuft", "läuft …"]
         : r.conclusion === "success" ? ["freigegeben", "fertig ✓"]
@@ -169,14 +305,14 @@ const SEITEN = {
         <div class="klein">${datumDe(r.created_at)} · ${r.event === "schedule" ? "automatisch" : "von Hand"}</div>
         <a class="klein" href="${esc(r.html_url)}" target="_blank" rel="noopener">Details auf GitHub</a></div>`;
     };
-    await laptopLaden();
     let auftraege = [];
-    try { auftraege = JSON.parse((await dateiLesen("auftraege.json", "auftraege")).text).slice(-5).reverse(); } catch (e) { /* noch keine */ }
+    try { auftraege = JSON.parse(auftraegeDatei.text).slice(-5).reverse(); } catch (e) { /* noch keine */ }
     const freigegeben = (S.ideen || []).filter(i => i.status.toLowerCase() === "freigegeben").length;
     const lapStatus = !S.laptop ? `<span class="status s-produziert">noch nie gestartet</span>`
       : laptopOnline() ? `<span class="status s-freigegeben">${S.laptop.status === "arbeitet" ? "arbeitet …" : "online"}</span>`
       : `<span class="status s-fehler">offline</span>`;
     const aStatus = { neu: ["produziert", "wartet"], laeuft: ["laeuft", "läuft …"], fertig: ["freigegeben", "fertig ✓"], fehler: ["fehler", "Fehler ✕"] };
+    k.zeichnen();
     $("#inhalt").innerHTML = `
       <div class="karte">
         <div class="schalter"><b>💻 Laptop</b>${lapStatus}</div>
@@ -207,7 +343,7 @@ const SEITEN = {
       try {
         await gh(`/repos/${S.repo}/actions/workflows/${datei}/dispatches`, { methode: "POST", body: { ref: S.branch, inputs } });
         toast("Gestartet! Dauert ca. 3–5 Minuten.");
-        setTimeout(() => S.tab === "laeufe" && zeige("laeufe"), 4000);
+        setTimeout(() => S.tab === "laeufe" && zeige("laeufe", { frisch: true }), 4000);
       } catch (e) { toast("Start fehlgeschlagen: " + e.message, true); btn.disabled = false; }
     };
     $("#jetztVideo").onclick = e => starte("taeglich.yml", { test_idee: "" }, e.target);
@@ -219,7 +355,7 @@ const SEITEN = {
     $("#jetztAuswertung").onclick = e => starte("woechentlich.yml", {}, e.target);
     const auftrag = async (a, btn, text) => {
       btn.disabled = true;
-      try { await laptopAuftrag(a); toast(text); setTimeout(() => S.tab === "laeufe" && zeige("laeufe"), 1500); }
+      try { await laptopAuftrag(a); toast(text); setTimeout(() => S.tab === "laeufe" && zeige("laeufe", { frisch: true }), 1500); }
       catch (e) { toast("Auftrag fehlgeschlagen: " + e.message, true); btn.disabled = false; }
     };
     $("#lapStart").onclick = e => auftrag({ art: "rohschnitt", anzahl: Number($("#lapAnzahl").value) }, e.target,
@@ -232,18 +368,21 @@ const SEITEN = {
   },
 
   // ----- Videos -----
-  async videos() {
-    let liste = [];
-    try { liste = JSON.parse((await dateiLesen("index.json", "vorschau")).text).filter(v => !IM_BEREIT_REITER.includes(v.status) && v.status !== "verworfen"); }
-    catch (e) { if (e.status !== 404) throw e; }
+  async videos(k) {
+    const [index, , auftraegeDatei] = await Promise.all([
+      dateiLesen("index.json", "vorschau", k).catch(e => { if (e.status === 404) return null; throw e; }),
+      laptopLaden(k),
+      dateiLesen("auftraege.json", "auftraege", k).catch(() => null),
+    ]);
+    const liste = index ? JSON.parse(index.text).filter(v => !IM_BEREIT_REITER.includes(v.status) && v.status !== "verworfen") : [];
+    k.zeichnen();
     if (!liste.length) {
       $("#inhalt").innerHTML = `<p class="leer">Keine Rohschnitte, die auf dich warten. Freigegebene Videos findest du unter „Bereit“.</p>`;
       return;
     }
-    await laptopLaden();
     // laufende/wartende „Auf neuesten Stand“-Aufträge, damit der Knopf nicht doppelt gedrückt wird
     const frischt = new Set();
-    try { JSON.parse((await dateiLesen("auftraege.json", "auftraege")).text).filter(a => a.art === "auffrischen" && ["neu", "laeuft"].includes(a.status)).forEach(a => frischt.add(a.projekt)); } catch (e) { /* noch keine */ }
+    try { JSON.parse(auftraegeDatei.text).filter(a => a.art === "auffrischen" && ["neu", "laeuft"].includes(a.status)).forEach(a => frischt.add(a.projekt)); } catch (e) { /* noch keine */ }
     const kannFrischen = v => S.laptop && v.status === "rohschnitt" && v.projekt;
     const frischKnopf = (v, i) => !kannFrischen(v) ? ""
       : frischt.has(v.projekt) ? `<div class="zeile"><button class="b" disabled>⏳ Wird auf den neuesten Stand gebracht …</button></div>`
@@ -252,7 +391,7 @@ const SEITEN = {
     const statusText = v => v.status === "rohschnitt" ? `<span class="status s-laeuft">Rohschnitt – wartet auf dich</span>`
       : v.status === "final" ? `<span class="status s-freigegeben">${v.hochgeladen ? "fertig & eingeplant" : "fertig (nicht hochgeladen)"}</span>`
       : `<span class="status s-produziert">${v.idee_id === "test" ? "Testvideo" : v.hochgeladen ? "eingeplant" : "nicht hochgeladen"}</span>`;
-    const kritik = k => k && k.punkte ? `<details><summary>Kritiker-Agent: ${esc(k.punkte)}/10 ${k.genehmigt === true ? "✅ genehmigt" : k.genehmigt === false ? "⚠️ nicht genehmigt (braucht mehr als " + esc(k.ziel || 8) + ")" : ""}</summary>
+    const kritik = k => k && k.punkte ? `<details><summary>Kritiker-Agent: ${esc(k.punkte)}/10 ${k.genehmigt === true ? "✅ genehmigt" : k.genehmigt === false ? "⚠️ nicht genehmigt (braucht mindestens " + esc(k.ziel || 8) + ", wird so nicht hochgeladen)" : ""}</summary>
         ${k.kriterien && Object.keys(k.kriterien).length ? `<div class="klein">${Object.entries(k.kriterien).map(([n, v]) => `${esc(n)}: <b>${esc(v && v.note != null ? v.note : v)}</b>`).join(" · ")}</div>` : ""}
         ${(k.staerken || []).length ? `<div class="klein">👍 ${k.staerken.map(esc).join(" · ")}</div>` : ""}
         ${(k.verbesserungen || []).length ? `<div class="klein">🔧 ${k.verbesserungen.map(esc).join(" · ")}</div>` : ""}</details>` : "";
@@ -268,7 +407,9 @@ const SEITEN = {
         <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video laden</button></div>
         ${kritik(v.kritik)}
         ${v.status === "rohschnitt" && v.projekt ? `
-          <div class="zeile"><button class="b ok" data-frei="${i}">✓ Freigeben</button></div>
+          ${v.kritik && v.kritik.genehmigt === false
+            ? `<div class="klein">⚠️ Unter ${esc(v.kritik.ziel || 8)}/10: wird nicht hochgeladen. Lass es unten überarbeiten.</div>`
+            : `<div class="zeile"><button class="b ok" data-frei="${i}">✓ Freigeben</button></div>`}
           <details><summary>✎ Änderung wünschen</summary>
             <textarea id="wunsch${i}" placeholder="z. B. Hook spannender, Szene 3 anderes Bild, schneller sprechen"></textarea>
             <div class="zeile"><button class="b" data-wunsch="${i}">Überarbeiten lassen</button></div>
@@ -355,14 +496,16 @@ const SEITEN = {
   },
 
   // ----- Bereit (freigegebene Videos: rendern & einplanen) -----
-  async bereit() {
-    let alle = [];
-    try { alle = JSON.parse((await dateiLesen("index.json", "vorschau")).text); }
-    catch (e) { if (e.status !== 404) throw e; }
-    await laptopLaden();
+  async bereit(k) {
+    const [index, , auftraegeDatei] = await Promise.all([
+      dateiLesen("index.json", "vorschau", k).catch(e => { if (e.status === 404) return null; throw e; }),
+      laptopLaden(k),
+      dateiLesen("auftraege.json", "auftraege", k).catch(() => null),
+    ]);
+    const alle = index ? JSON.parse(index.text) : [];
     // Laptop-Aufträge mitlesen: hat ein Video schon einen Render-Auftrag, gehört es nach „Wird gerendert“
     let auftraege = [];
-    try { auftraege = JSON.parse((await dateiLesen("auftraege.json", "auftraege")).text); } catch (e) { /* noch keine */ }
+    try { auftraege = JSON.parse(auftraegeDatei.text); } catch (e) { /* noch keine */ }
     const renderAuftrag = {};
     for (const a of auftraege) if (a.art === "final" && a.projekt && ["neu", "laeuft"].includes(a.status)) renderAuftrag[a.projekt] = a;
     const liste = alle.filter(v => IM_BEREIT_REITER.includes(v.status)).map(v =>
@@ -381,6 +524,7 @@ const SEITEN = {
           ${renderAuftrag[v.projekt] ? "" : `<details><summary class="klein">Hängt es?</summary><div class="zeile"><button class="b" data-neu="${i}">↻ Zurück auf „Bereit“</button></div></details>`}` : ""}
       </div>`;
     const bereit = gruppe("bereit"), rendert = gruppe("rendert"), fertig = gruppe("final").slice(0, 10);
+    k.zeichnen();
     $("#inhalt").innerHTML = `
       <h2 style="margin-top:4px">Bereit zum Rendern (${bereit.length})</h2>
       ${bereit.length > 1 ? `<div class="zeile"><button class="b haupt" id="alleRendern">🎬 Alle ${bereit.length} rendern & einplanen</button></div>` : ""}
@@ -398,18 +542,18 @@ const SEITEN = {
     };
     document.querySelectorAll("[data-render]").forEach(b => b.onclick = async () => {
       b.disabled = true; b.textContent = "Wird gestartet …";
-      try { await rendern(liste[b.dataset.render]); toast(S.laptop && !laptopOnline() ? "Gespeichert. Der Laptop rendert, sobald er online ist." : "Rendern gestartet!"); zeige("bereit"); }
+      try { await rendern(liste[b.dataset.render]); toast(S.laptop && !laptopOnline() ? "Gespeichert. Der Laptop rendert, sobald er online ist." : "Rendern gestartet!"); zeige("bereit", { frisch: true }); }
       catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; b.textContent = "🎬 Rendern & einplanen"; }
     });
     if ($("#alleRendern")) $("#alleRendern").onclick = async e => {
       e.target.disabled = true;
-      try { for (const [v] of bereit) await rendern(v); toast(`${bereit.length} Videos zum Rendern geschickt.`); zeige("bereit"); }
+      try { for (const [v] of bereit) await rendern(v); toast(`${bereit.length} Videos zum Rendern geschickt.`); zeige("bereit", { frisch: true }); }
       catch (err) { toast("Fehler: " + err.message, true); e.target.disabled = false; }
     };
     document.querySelectorAll("[data-neu]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.neu];
       b.disabled = true;
-      try { await vorschauSetzen(v.datei, e => { e.status = "bereit"; delete e.render_start; }, `App: ${v.titel} wieder bereit`); zeige("bereit"); }
+      try { await vorschauSetzen(v.datei, e => { e.status = "bereit"; delete e.render_start; }, `App: ${v.titel} wieder bereit`); zeige("bereit", { frisch: true }); }
       catch (e) { toast("Fehler: " + e.message, true); b.disabled = false; }
     });
     document.querySelectorAll("[data-zurueck]").forEach(b => b.onclick = async () => {
@@ -421,24 +565,26 @@ const SEITEN = {
   },
 
   // ----- Statistik -----
-  async statistik() {
-    if (!(await auswertungLaden())) return;
+  async statistik(k) {
+    if (!(await auswertungLaden(k))) return;
+    k.zeichnen();
     statistikZeichnen();
   },
 
   // ----- Helfer -----
-  async helfer() {
-    if (!(await auswertungLaden())) return;
+  async helfer(k) {
+    if (!(await auswertungLaden(k))) return;
+    k.zeichnen();
     helferZeichnen();
   },
 
   // ----- Einstellungen -----
-  async einstellungen() {
-    const d = await dateiLesen("config.yaml");
+  async einstellungen(k) {
+    const [d] = await Promise.all([dateiLesen("config.yaml", S.branch, k), laptopLaden(k)]);
     const wert = (k) => (d.text.match(new RegExp(`^${k}:\\s*"?([^"\\n#]*?)"?\\s*(#.*)?$`, "m")) || [])[1] || "";
     const hochladen = wert("hochladen") === "true";
-    await laptopLaden();
     const ntfy = S.laptop && S.laptop.ntfy;
+    k.zeichnen();
     $("#inhalt").innerHTML = `
       <div class="karte">
         <div class="schalter"><div><b>Videos veröffentlichen</b>
@@ -530,18 +676,22 @@ function ideenZeichnen() {
     if (s === "abgelehnt") return `<button class="b" data-id="${i.id}" data-s="Vorschlag">↩ Wiederherstellen</button>`;
     return "";
   };
+  const offen = anzahl("Vorschlag");
+  const gruss = S.ideenLaeuft ? "Ich denke mir gerade neue Ideen aus …"
+    : offen ? `${offen === 1 ? "Eine neue Idee wartet" : offen + " neue Ideen warten"} auf dich.` : "Gerade ist alles erledigt. Lust auf neue Ideen?";
   $("#inhalt").innerHTML = `
+    <div class="hallo"><img src="schnipp.jpg" alt=""><div class="blase"><b>Hallo!</b><br>${gruss}</div></div>
     <div class="karte">
-      <div class="zeile" style="margin-top:0"><button class="b ok" id="ideenErstellen" ${S.ideenLaeuft ? "disabled" : ""}>${S.ideenLaeuft ? "⏳ Ideen werden erstellt …" : "✨ Neue Ideen erstellen"}</button>
+      <div class="zeile" style="margin-top:0"><button class="b haupt" id="ideenErstellen" ${S.ideenLaeuft ? "disabled" : ""}>${S.ideenLaeuft ? "⏳ Ideen werden erstellt …" : "✨ Neue Ideen erstellen"}</button>
       <select id="ideenAnzahl" style="width:auto">${[3, 5, 10].map(n => `<option ${n === 5 ? "selected" : ""}>${n}</option>`).join("")}</select></div>
       <div class="klein">${S.ideenLaeuft ? "Dauert ca. 1–2 Minuten. Die neuen Ideen erscheinen dann unter „Vorschläge“." : "Die KI schlägt neue Ideen vor. Du kannst sie danach freigeben oder ablehnen."}</div>
     </div>
     <div class="segment">${["Vorschlag", "freigegeben", "Rohschnitt", "produziert", "Fehler"].map(s =>
-      `<button data-f="${s}" class="${s === filter ? "aktiv" : ""}">${STATUS_TEXT[s]} ${anzahl(s) ? "(" + anzahl(s) + ")" : ""}</button>`).join("")}</div>
+      `<button data-f="${s}" class="${s === filter ? "aktiv" : ""}">${STATUS_TEXT[s]}${anzahl(s) ? ` <em>${anzahl(s)}</em>` : ""}</button>`).join("")}</div>
     ${filter === "freigegeben" ? `<p class="klein">Diese Ideen werden der Reihe nach produziert (oben zuerst).</p>` : ""}
     ${liste.map(i => `
       <div class="karte">
-        <div>${esc(i.idee)}</div>
+        <div class="idee-titel">${esc(i.idee)}</div>
         <div class="klein" style="margin-top:4px"><span class="status s-${statusKlasse(i.status)}">${esc(i.status)}</span>
           ${i.serie ? ` · 📺 ${esc(i.serie)}` : ""}
           ${i.produziert ? " · " + esc(i.produziert) : i.erstellt ? " · " + esc(i.erstellt) : ""}</div>
@@ -634,9 +784,9 @@ function ideenAendern(aenderung, nachricht) {
 }
 
 // ---------- Laptop (Aufträge im Branch "auftraege", erledigt vom Laptop-Wächter) ----------
-async function laptopLaden() {
-  try { const d = await dateiLesen("laptop.json", "auftraege"); S.laptop = JSON.parse(d.text); }
-  catch (e) { S.laptop = null; }
+async function laptopLaden(k = null) {
+  try { const d = await dateiLesen("laptop.json", "auftraege", k); S.laptop = JSON.parse(d.text); }
+  catch (e) { if (e instanceof Abbruch) throw e; S.laptop = null; }
   return S.laptop;
 }
 const IM_BEREIT_REITER = ["bereit", "rendert", "final"];
@@ -719,16 +869,20 @@ async function laptopAuftrag(auftrag) {  // ein Auftrag oder eine Liste (wird in
 const AUFTRAG_NAMEN = { loeschen: "Löschen", aufraeumen: "Aufräumen", stile_loeschen: "Neon/Karte löschen", rohschnitt: "Rohschnitte", final: "Finales Video", ueberarbeiten: "Überarbeitung", auffrischen: "Auf neuesten Stand" };
 
 // ---------- Auswertung laden (gemeinsam für Statistik und Helfer) ----------
-async function auswertungLaden() {
+async function neuesteAuswertung(k = null) {
   let dateien = [];
-  try { dateien = await gh(`/repos/${S.repo}/contents/daten/statistiken?ref=${S.branch}`); }
+  try { dateien = await gh(`/repos/${S.repo}/contents/daten/statistiken?ref=${S.branch}`, { k }); }
   catch (e) { if (e.status !== 404) throw e; }
-  const jsons = dateien.filter(d => /^\d{4}-\d{2}-\d{2}\.json$/.test(d.name)).sort((a, b) => b.name.localeCompare(a.name));
-  if (!jsons.length) {
+  return dateien.filter(d => /^\d{4}-\d{2}-\d{2}\.json$/.test(d.name)).sort((a, b) => b.name.localeCompare(a.name))[0] || null;
+}
+async function auswertungLaden(k) {
+  const neueste = await neuesteAuswertung(k);
+  if (!neueste) {
+    k.zeichnen();
     $("#inhalt").innerHTML = `<p class="leer">Noch keine Auswertung. Sie läuft montags und donnerstags, oder starte sie unter „Läufe“.</p>`;
     return false;
   }
-  S.statistik = JSON.parse((await dateiLesen(jsons[0].path)).text);
+  S.statistik = JSON.parse((await dateiLesen(neueste.path, S.branch, k)).text);
   return true;
 }
 
@@ -885,7 +1039,7 @@ document.querySelectorAll("nav button").forEach(b => (b.onclick = () => zeige(b.
     document.querySelector(`nav button[data-tab="${neu}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, { passive: true });
 })();
-$("#neuLaden").onclick = () => (S.token ? zeige(S.tab) : anmeldeSeite());
+$("#neuLaden").onclick = () => (S.token ? zeige(S.tab, { frisch: true }) : anmeldeSeite());
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 if (S.token && S.repo) start().catch(e => anmeldeSeite(e.status === 401 ? "Der Token ist ungültig oder abgelaufen." : "Verbindung fehlgeschlagen: " + e.message));
 else anmeldeSeite();

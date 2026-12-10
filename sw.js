@@ -1,6 +1,6 @@
 // Speichert nur die App-Dateien zwischen, nie Daten von GitHub.
 // Die App startet sofort aus dem Speicher; neue Versionen werden im Hintergrund geholt und gelten ab dem nächsten Öffnen.
-const CACHE = "videobot-v23";
+const CACHE = "videobot-v24";
 const DATEIEN = ["./", "index.html", "app.js", "style.css", "manifest.json", "icon-192.png", "icon-512.png", "schnipp.jpg", "schnipp-kopf.jpg", "schrift/nunito.woff2", "schrift/fredoka.woff2"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(DATEIEN)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

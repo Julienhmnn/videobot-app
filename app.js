@@ -676,6 +676,8 @@ const SEITEN = {
     const [d] = await Promise.all([dateiLesen(K("config.yaml"), S.branch, k), laptopLaden(k)]);
     const wert = (k) => (d.text.match(new RegExp(`^${k}:\\s*"?([^"\\n#]*?)"?\\s*(#.*)?$`, "m")) || [])[1] || "";
     const hochladen = wert("hochladen") === "true", automatisch = wert("automatisch") === "true";
+    const plattBlock = (d.text.match(/^plattformen:[^\n]*\n((?:[ \t]+-[^\n]*\n?)*)/m) || [])[1] || "";
+    const plattformen = plattBlock.split("\n").map(z => z.replace(/^[\s-]+|["'\s]+$/g, "").replace(/^["']/, "").toLowerCase()).filter(Boolean);
     const ntfy = S.laptop && S.laptop.ntfy;
     const schluessel = S.kanal ? `BUFFER_API_KEY_${S.kanal.toUpperCase()}` : "BUFFER_API_KEY";
     k.zeichnen();
@@ -687,6 +689,11 @@ const SEITEN = {
         ${S.kanal ? `<div class="klein" style="margin-top:8px">Hochgeladen wird über den eigenen Buffer-Zugang von „${esc(kanalName())}“.
           Dafür muss der Schlüssel <b>${esc(schluessel)}</b> bei GitHub (Settings → Secrets → Actions) und in <b>schluessel.env</b> auf dem Laptop stehen.
           Fehlt er, lädt der Bot für diesen Kanal nichts hoch.</div>` : ""}
+      </div>
+      <div class="karte">
+        <b>Wo veröffentlichen?</b>
+        ${[["tiktok", "TikTok"], ["instagram", "Instagram"], ["youtube", "YouTube"]].map(([id, n]) =>
+          `<div class="schalter" style="margin-top:8px"><span>${n}</span><input type="checkbox" data-platt="${id}" ${plattformen.includes(id) ? "checked" : ""}></div>`).join("")}
       </div>
       <div class="karte">
         <div class="schalter"><div><b>🤖 Automatisieren</b>
@@ -742,6 +749,18 @@ const SEITEN = {
       }
       catch (err) { toast("Fehler: " + err.message, true); e.target.checked = !an; }
     };
+    document.querySelectorAll("[data-platt]").forEach(c => c.onchange = async () => {
+      const gewaehlt = [...document.querySelectorAll("[data-platt]")].filter(x => x.checked).map(x => x.dataset.platt);
+      if (!gewaehlt.length) { c.checked = true; return toast("Mindestens eine Plattform muss bleiben.", true); }
+      try {
+        const frisch = await dateiLesen(K("config.yaml"));
+        const block = "plattformen:\n" + gewaehlt.map(x => `  - ${x}`).join("\n") + "\n";
+        const muster = /^plattformen:[^\n]*\n(?:[ \t]+-[^\n]*\n?)*/m;
+        const text = muster.test(frisch.text) ? frisch.text.replace(muster, block) : frisch.text.replace(/\n*$/, "\n") + block;
+        await dateiSchreiben(K("config.yaml"), text, frisch.sha, `App: Plattformen = ${gewaehlt.join(", ")}`);
+        toast("Gespeichert ✓");
+      } catch (err) { toast("Fehler: " + err.message, true); c.checked = !c.checked; }
+    });
     $("#automatisch").onchange = async e => {
       const an = e.target.checked;
       if (an && !$("#hochladen").checked) { e.target.checked = false; return toast("Schalte zuerst „Videos veröffentlichen“ ein.", true); }

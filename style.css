@@ -23,10 +23,15 @@ button.icon:active{transform:translate(2px,2px);box-shadow:none}
 
 main{padding:12px 14px calc(env(safe-area-inset-bottom) + 110px)}
 main{touch-action:pan-y}
-main.rein-links{animation:reinLinks .22s ease-out}
-main.rein-rechts{animation:reinRechts .22s ease-out}
-@keyframes reinLinks{from{opacity:.3;transform:translateX(40px)}to{opacity:1;transform:none}}
-@keyframes reinRechts{from{opacity:.3;transform:translateX(-40px)}to{opacity:1;transform:none}}
+/* Reiterwechsel: kurz hineingleiten. overflow-x:clip verhindert, dass die Seite dabei breiter wird
+   (sonst passt iOS kurz das Format an und alles springt). */
+html{overflow-x:hidden}
+html,body{overflow-x:clip}
+main.rein-links{animation:reinLinks .2s cubic-bezier(.2,.8,.2,1)}
+main.rein-rechts{animation:reinRechts .2s cubic-bezier(.2,.8,.2,1)}
+@keyframes reinLinks{from{opacity:.4;transform:translate3d(24px,0,0)}to{opacity:1;transform:none}}
+@keyframes reinRechts{from{opacity:.4;transform:translate3d(-24px,0,0)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){main.rein-links,main.rein-rechts{animation:none}}
 
 /* Reiterleiste */
 nav{position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);z-index:10;display:flex;gap:2px;padding:6px;

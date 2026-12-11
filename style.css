@@ -140,3 +140,8 @@ html.zweitkanal .balken > div{background:repeating-linear-gradient(-45deg,#7b4ce
 .beispiel:first-of-type{margin-top:10px}
 .beispiel .klein{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.klein-b{padding:3px 9px;font-size:13px;border-radius:9px;box-shadow:1px 2px 0 var(--tinte)}
+/* Videotyp erkennen läuft: ausgegrauter Knopf mit Ladebalken dahinter */
+button.b.laedt{position:relative;overflow:hidden;opacity:1;background:#e9e6f2;color:#6b6780;cursor:default}
+button.b.laedt .ladebalken{position:absolute;left:0;top:0;bottom:0;background:repeating-linear-gradient(45deg,#c9c1f0 0 12px,#d8d2f6 12px 24px);background-size:34px 34px;animation:laden 1s linear infinite;transition:width 1s linear}
+button.b.laedt .ladetext{position:relative}
+@keyframes laden{to{background-position:34px 0}}

@@ -276,7 +276,7 @@ function kanalWechseln(id) {
   if (id === S.kanal) return;
   S.kanal = id;
   if (id) localStorage.setItem("vb_kanal", id); else localStorage.removeItem("vb_kanal");
-  Object.assign(S, { ideen: [], ideenSha: null, ideenFilter: "Vorschlag", ideenLaeuft: false, statistik: null, beispiele: [], videotyp: null, videotypLaeuft: false });
+  Object.assign(S, { ideen: [], ideenSha: null, ideenFilter: "Vorschlag", ideenLaeuft: false, statistik: null, hookGedaechtnis: undefined, beispiele: [], videotyp: null, videotypLaeuft: false });
   zuletztVorgeladen = 0;
   kanalAnzeigen();
   if (!$("#tabs").hidden) { zeige(S.tab); setTimeout(vorladen, 300); }
@@ -595,9 +595,15 @@ const SEITEN = {
     document.querySelectorAll("[data-weg]").forEach(b => b.onclick = async () => {
       const v = liste[b.dataset.weg];
       const istIdee = /^\d+$/.test(v.idee_id) && v.status === "rohschnitt";
-      if (!confirm((istIdee ? "Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt.\n\n" : "Dieses Video endgültig löschen?\n\n")
-        + "Video, Bilder, Stimme und Projektdateien werden komplett gelöscht (App, GitHub und Laptop)."
-        + (v.hochgeladen ? "\nAchtung: Bei Buffer schon eingeplante Posts bleiben dort eingeplant." : ""))) return;
+      const warnung = "Video, Bilder, Stimme und Projektdateien werden komplett gelöscht (App, GitHub und Laptop)."
+        + (v.hochgeladen ? "\nAchtung: Bei Buffer schon eingeplante Posts bleiben dort eingeplant." : "");
+      let grund = "";
+      if (istIdee) {  // ein Fenster: Grund (freiwillig) + Bestätigung. Der Hook-Agent lernt aus dem Grund.
+        const g = prompt("Diesen Rohschnitt verwerfen? Die Idee wird auf „abgelehnt“ gesetzt.\n" + warnung
+          + "\n\nWarum? (freiwillig, hilft dem Bot beim Lernen, z. B. „Hook langweilig“, „Thema schwach“)", "");
+        if (g === null) return;
+        grund = g.trim().replace(/[\r\n]+/g, " ").slice(0, 200);
+      } else if (!confirm("Dieses Video endgültig löschen?\n\n" + warnung)) return;
       b.disabled = true; b.textContent = "Wird gelöscht …";
       try {
         // 1. aus der Vorschau-Liste entfernen
@@ -615,7 +621,7 @@ const SEITEN = {
         } catch (err) { if (err.status !== 404) console.warn(err); }
         // 3. Projektdateien (GitHub-Branch "projekte" und Laptop) löscht der Laptop
         if (v.projekt) { try { await laptopAuftrag({ art: "loeschen", projekt: v.projekt, idee: v.titel }); } catch (err) { console.warn(err); } }
-        if (istIdee) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen und gelöscht"; } }, `App: Rohschnitt ${v.idee_id} verworfen`);
+        if (istIdee) ideenAendern(l => { const i = l.find(x => x.id === v.idee_id); if (i) { i.status = "abgelehnt"; i.notiz = "Rohschnitt verworfen und gelöscht" + (grund ? ": " + grund : ""); } }, `App: Rohschnitt ${v.idee_id} verworfen`);
         b.closest(".karte").remove();
         toast(v.projekt ? "Gelöscht. Die Projektdateien entfernt der Laptop gleich." : "Gelöscht.");
       } catch (e) { toast("Löschen fehlgeschlagen: " + e.message, true); b.disabled = false; b.textContent = "✕ Verwerfen"; }
@@ -695,6 +701,7 @@ const SEITEN = {
 
   // ----- Statistik -----
   async statistik(k) {
+    S.hookGedaechtnis = undefined;  // beim Öffnen neu laden: der Hook-Agent lernt nach jedem Rohschnitt
     if (!(await auswertungLaden(k))) return;
     k.zeichnen();
     statistikZeichnen();
@@ -1465,7 +1472,31 @@ function helferZeichnen() {
 
 // ---------- Statistik zeichnen ----------
 const NAMEN = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" };
-const PLATTFORMEN = [["alle", "Alle"], ["tiktok", "TikTok"], ["instagram", "Insta"], ["youtube", "YouTube"], ["nische", "🔥 Nische"], ["tests", "🧪 Tests"]];
+const PLATTFORMEN = [["alle", "Alle"], ["tiktok", "TikTok"], ["instagram", "Insta"], ["youtube", "YouTube"], ["nische", "🔥 Nische"], ["tests", "🧪 Tests"], ["hook", "🎣 Hook"]];
+// Hook-Agent: was er aus Kritik, deinen Entscheidungen und echten Zahlen gelernt hat (daten/hook_gedaechtnis.json)
+const QUELLE_NAMEN = { zahlen: "📈 echte Zahlen", julien: "👤 deine Entscheidung", kritiker: "🤖 Kritiker" };
+function hookZeichnen(g) {
+  if (!g) return `<p class="leer">Der Hook-Agent hat noch nichts gelernt. Nach den ersten Rohschnitten steht hier, welche Fehler er nicht mehr macht und was funktioniert.</p>`;
+  const lekt = g.lektionen || [], hooks = (g.hooks || []).slice(-12).reverse();
+  const zeile = l => `<div class="lektion"><span>${l.art === "vermeiden" ? "❌" : "✅"}</span><div>${esc(l.regel)}<div class="klein">${esc(QUELLE_NAMEN[l.quelle] || l.quelle)}${l.belege > 1 ? ` · ${l.belege} Videos` : ""}</div></div></div>`;
+  const signale = h => [
+    h.kritiker ? `🤖 ${zahl(h.kritiker.note)}/10` : "",
+    h.umgeschrieben ? "✎ umgeschrieben" : "",
+    h.julien === "verworfen" ? `👎 verworfen${h.julien_grund ? ": " + esc(h.julien_grund) : ""}` : h.julien === "freigegeben" ? "👍 fertig" : "",
+    (h.wuensche || []).some(w => w.hook) ? "💬 Wunsch zum Anfang" : "",
+    h.zahlen && h.zahlen.aufrufe_faktor != null ? `📈 ${String(h.zahlen.aufrufe_faktor).replace(".", ",")}x Aufrufe` : "",
+    h.zahlen && h.zahlen.halten_3s != null ? `⏱ ${Math.round(h.zahlen.halten_3s * 100)} % nach 3 s` : "",
+  ].filter(Boolean).join(" · ");
+  return `
+    <p class="klein">Ein eigener Agent kümmert sich nur um die ersten 2 Sekunden: den ersten Satz und den Text im Bild. Er lernt aus dem Kritiker, aus deinen Entscheidungen hier in der App und aus echten Zuschauerzahlen.${g.gelernt_am ? " Zuletzt gelernt: " + esc(g.gelernt_am.split("-").reverse().join(".")) : ""}</p>
+    ${g.zusammenfassung ? `<div class="karte">${esc(g.zusammenfassung)}</div>` : ""}
+    ${lekt.length ? `<h2>Lektionen</h2><div class="karte">${lekt.filter(l => l.art === "vermeiden").map(zeile).join("")}${lekt.filter(l => l.art !== "vermeiden").map(zeile).join("")}</div>` : `<p class="leer">Noch keine Lektionen. Sie entstehen nach ein paar Rohschnitten.</p>`}
+    ${hooks.length ? `<h2>Letzte Hooks</h2>${hooks.map(h => `<div class="karte">
+      <div>„${esc(h.hook_final || h.hook)}“</div>
+      ${h.hook_text_final ? `<div class="klein">Text im Bild: <b>${esc(h.hook_text_final)}</b></div>` : ""}
+      ${h.umgeschrieben && h.hook ? `<div class="klein">Agent hatte: „${esc(h.hook)}“</div>` : ""}
+      <div class="klein" style="margin-top:4px">${signale(h) || "noch keine Rückmeldung"}</div></div>`).join("")}` : ""}`;
+}
 function nischeZeichnen(st) {
   const liste = st.nische || [];
   return `
@@ -1504,8 +1535,14 @@ function testsZeichnen(st) {
 function statistikZeichnen() {
   const st = S.statistik;
   const p = S.plattform;
-  if (p === "nische" || p === "tests") {
-    $("#inhalt").innerHTML = `<div class="segment">${PLATTFORMEN.map(([k, n]) => `<button data-p="${k}" class="${k === p ? "aktiv" : ""}">${n}</button>`).join("")}</div>` + (p === "nische" ? nischeZeichnen(st) : testsZeichnen(st));
+  if (p === "hook" && S.hookGedaechtnis === undefined) {
+    $("#inhalt").innerHTML = `<p class="leer">Lade, was der Hook-Agent gelernt hat …</p>`;
+    dateiLesen(K("daten/hook_gedaechtnis.json")).then(d => JSON.parse(d.text)).catch(() => null)
+      .then(g => { S.hookGedaechtnis = g; if (S.plattform === "hook") statistikZeichnen(); });
+    return;
+  }
+  if (p === "nische" || p === "tests" || p === "hook") {
+    $("#inhalt").innerHTML = `<div class="segment">${PLATTFORMEN.map(([k, n]) => `<button data-p="${k}" class="${k === p ? "aktiv" : ""}">${n}</button>`).join("")}</div>` + (p === "nische" ? nischeZeichnen(st) : p === "tests" ? testsZeichnen(st) : hookZeichnen(S.hookGedaechtnis));
     document.querySelectorAll("[data-p]").forEach(b => b.onclick = () => { S.plattform = b.dataset.p; statistikZeichnen(); });
     return;
   }

@@ -906,18 +906,53 @@ function beispieleHtml() {
     </div>
     ${S.videotyp ? videotypHtml(S.videotyp) : ""}`;
 }
+// Stimmen-ids wie in bot/kanalstimme.py liste()
+function stimmenListe(p) {
+  const ids = new Set();
+  return ((p.stimmen || {}).liste || []).filter(s => String(s.design_en || "").trim()).slice(0, 4).map(s => {
+    let id = String(s.id || s.name || "stimme").toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "stimme";
+    while (ids.has(id)) id += "_2";
+    ids.add(id);
+    return { id, name: s.name || id, rolle: s.rolle || "" };
+  });
+}
+function stimmenHtml(p) {
+  const liste = stimmenListe(p);
+  if (!liste.length) return "";
+  const erkl = (p.stimmen || {}).erklaerung;
+  return `<label>${liste.length > 1 ? "Stimmen der Figuren" : "Stimme"}</label>
+    ${erkl ? `<div class="klein">${esc(erkl)}</div>` : ""}
+    ${liste.map(s => `<div class="schalter" style="margin-top:6px"><span class="klein"><b>${esc(s.name)}</b>${s.rolle ? " · " + esc(s.rolle) : ""}</span>
+      <button class="b" data-hoer="${esc(s.id)}">▶ Anhören</button></div>`).join("")}
+    <div class="klein">Neu erfunden, ähnlich wie in deinen Beispielen (keine echte Stimme kopiert). Entsteht auf dem Laptop.</div>`;
+}
+async function stimmeAnhoeren(b) {
+  const alt = b.textContent;
+  b.disabled = true; b.textContent = "⏳";
+  try {
+    const r = await fetch(`${API}/repos/${S.repo}/contents/${K(`stimmen/${b.dataset.hoer}.wav`)}?ref=${encodeURIComponent(S.branch)}`, {
+      cache: "no-store", headers: { Authorization: "Bearer " + S.token, Accept: "application/vnd.github.raw", "X-GitHub-Api-Version": "2022-11-28" } });
+    if (r.status === 404) throw new Error("Die Stimme entsteht beim nächsten Lauf auf dem Laptop.");
+    if (!r.ok) throw new Error("Fehler " + r.status);
+    const ton = new Audio(URL.createObjectURL(await r.blob()));
+    ton.onended = () => { b.textContent = alt; b.disabled = false; };
+    await ton.play();
+    b.textContent = "🔊";
+  } catch (e) { toast(e.message, true); b.textContent = alt; b.disabled = false; }
+}
 function videotypHtml(p) {
-  const u = p.umsetzbarkeit || {}, st = p.stimme || {};
+  const u = p.umsetzbarkeit || {}, st = p.stimme || {}, eigene = stimmenListe(p).length > 0;
   return `<div class="karte">
       <div class="schalter"><b>🎯 ${esc(p.name || "Videotyp")}</b><span class="klein">${esc(p.aktualisiert || "")}</span></div>
       <p style="margin:6px 0">${esc(p.kurz || "")}</p>
       ${u.note ? `<div class="klein">So nah kommt der Bot heran: <b>${esc(u.note)}/10</b></div>` : ""}
+      ${stimmenHtml(p)}
       <details><summary>Mehr dazu</summary>
         ${p.thema ? `<label>Thema</label><div class="klein">${esc(p.thema)}</div>` : ""}
         ${p.zielgruppe ? `<label>Zielgruppe</label><div class="klein">${esc(p.zielgruppe)}</div>` : ""}
         ${p.aufbau ? `<label>Aufbau</label><div class="klein">${esc(p.aufbau)}</div>` : ""}
         ${(p.hook_regeln || []).length ? `<label>Hooks</label><ul class="klein">${p.hook_regeln.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}
-        ${st.openai_stimme ? `<label>Stimme</label><div class="klein">${esc(st.openai_stimme)}${st.anweisung ? ": " + esc(st.anweisung) : ""}</div>` : ""}
+        ${st.openai_stimme && !eigene ? `<label>Stimme</label><div class="klein">${esc(st.openai_stimme)}${st.anweisung ? ": " + esc(st.anweisung) : ""}</div>` : ""}
         ${u.passt ? `<label>Was gut klappt</label><div class="klein">${esc(u.passt)}</div>` : ""}
         ${u.fehlt ? `<label>Was nicht geht</label><div class="klein">${esc(u.fehlt)}</div>` : ""}
         <p class="klein">Was du unter „Mehr“ selbst einstellst (Thema, Stimme …), hat immer Vorrang.</p>
@@ -935,6 +970,7 @@ function beispieleAktivieren() {
   };
   $("#beispielDazu").onclick = dazu;
   if ($("#videotypStart")) $("#videotypStart").onclick = videotypStarten;
+  document.querySelectorAll("[data-hoer]").forEach(b => b.onclick = () => stimmeAnhoeren(b));
   $("#beispielLink").onkeydown = e => { if (e.key === "Enter") dazu(); };
   document.querySelectorAll("[data-bweg]").forEach(b => b.onclick = () => {
     const link = S.beispiele[b.dataset.bweg].link;

@@ -926,7 +926,8 @@ function beispieleHtml() {
       ${liste.map((x, i) => `<div class="beispiel">
           <a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(marke[x.plattform] || "Link")}</a>
           <span class="klein">${esc(x.link.replace(/^https?:\/\/(www\.)?/, "").slice(0, 46))}</span>
-          ${st[x.status] ? `<span class="status s-${st[x.status][0]}">${st[x.status][1]}</span>` : ""}
+          ${st[x.status] ? `<span class="status s-${st[x.status][0]}"${x.grund ? ` title="${esc(x.grund)}"` : ""}>${st[x.status][1]}</span>` : ""}
+          ${x.status === "nicht lesbar" && x.grund ? `<div class="klein" style="flex-basis:100%">${esc(x.grund)}</div>` : ""}
           <button class="b nein klein-b" data-bweg="${i}" aria-label="Entfernen">✕</button>
         </div>`).join("")}
     </div>

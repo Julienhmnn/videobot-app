@@ -19,13 +19,19 @@ const $ = s => document.querySelector(s);
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // ---------- Hilfsfunktionen ----------
-function toast(text, fehler = false) {
+function toast(text, fehler = false, aktion = null) {  // aktion: {text, fn}, z. B. „Rückgängig“
   const t = $("#toast");
   t.textContent = text;
   t.className = fehler ? "fehler" : "";
+  if (aktion) {
+    const b = document.createElement("button");
+    b.textContent = aktion.text;
+    b.onclick = () => { t.hidden = true; aktion.fn(); };
+    t.append(b);
+  }
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), fehler ? 6000 : 2500);
+  toast.timer = setTimeout(() => (t.hidden = true), fehler ? 6000 : aktion ? 5000 : 2500);
 }
 
 // ---------- Kanäle ----------
@@ -517,10 +523,12 @@ const SEITEN = {
     $("#inhalt").innerHTML = (offen.length > 1 ? `<div class="karte"><div class="klein">Ältere Rohschnitte mit dem aktuellen Bot kurz überarbeiten und neu rendern lassen (alte Effekte und Stile fliegen raus, der Sprechtext bleibt).</div>
         <div class="zeile"><button class="b ok" id="alleFrisch">🔄 Alle auf neuesten Stand bringen (${offen.length})</button></div></div>` : "") + liste.map((v, i) => `
       <div class="karte">
+        <div class="kopf">${miniHtml(v, i)}<div>
         <b>${esc(v.titel)}</b>
         ${v.serie ? `<div><span class="status s-vorschlag">📺 ${esc(v.serie)}${v.folge ? " #" + esc(v.folge) : ""}</span></div>` : ""}
-        ${v.bild ? `<div id="cover${i}" class="zeile"><button class="b" data-cover="${i}">🖼 Vorschaubild ansehen</button></div>` : ""}
         <div class="klein" style="margin:4px 0">${esc(v.datum)} · ${v.sekunden ? zahl(v.sekunden) + " s" : ""} · ${statusText(v)}</div>
+        </div></div>
+        ${v.bild ? `<div id="cover${i}" class="zeile"><button class="b" data-cover="${i}">🖼 Vorschaubild ansehen</button></div>` : ""}
         ${v.aufgefrischt ? `<div class="klein">🔄 Auf neuesten Stand gebracht am ${esc(v.aufgefrischt.split("-").reverse().join("."))}</div>` : ""}
         ${v.wunsch && !v.wunsch.startsWith("auffrischen:") ? `<div class="klein">Dein letzter Wunsch: „${esc(v.wunsch)}“</div>` : ""}
         <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video laden</button></div>
@@ -632,9 +640,11 @@ const SEITEN = {
     const gruppe = st => liste.map((v, i) => [v, i]).filter(([v]) => v.status === st);
     const karte = ([v, i]) => `
       <div class="karte">
+        <div class="kopf">${miniHtml(v, i)}<div>
         <b>${esc(v.titel)}</b>
         ${v.serie ? `<div><span class="status s-vorschlag">📺 ${esc(v.serie)}${v.folge ? " #" + esc(v.folge) : ""}</span></div>` : ""}
         <div class="klein" style="margin:4px 0">${v.sekunden ? zahl(v.sekunden) + " s" : ""}${v.freigegeben ? " · freigegeben " + datumDe(v.freigegeben) : ""}${v.status === "final" ? " · " + (v.hochgeladen ? "eingeplant ✓" : "nicht hochgeladen") : ""}</div>
+        </div></div>
         ${v.bild ? `<div id="cover${i}" class="zeile"><button class="b" data-cover="${i}">🖼 Vorschaubild ansehen</button></div>` : ""}
         <div id="player${i}" class="zeile"><button class="b" data-i="${i}">▶ Video ansehen</button></div>
         ${v.status === "bereit" ? `<div class="zeile"><button class="b haupt" data-render="${i}">🎬 Rendern & einplanen</button>
@@ -863,8 +873,10 @@ function ideenZeichnen() {
     <div class="segment">${["Vorschlag", "freigegeben", "Rohschnitt", "produziert", "Fehler"].map(s =>
       `<button data-f="${s}" class="${s === filter ? "aktiv" : ""}">${STATUS_TEXT[s]}${anzahl(s) ? ` <em>${anzahl(s)}</em>` : ""}</button>`).join("")}</div>
     ${filter === "freigegeben" ? `<p class="klein">Diese Ideen werden der Reihe nach produziert (oben zuerst).</p>` : ""}
+    ${filter === "Vorschlag" && liste.length ? `<p class="klein wisch-tipp">👉 Karte nach rechts wischen = freigeben, nach links = ablehnen.</p>` : ""}
     ${liste.map(i => `
-      <div class="karte">
+      <div class="karte"${i.status.toLowerCase() === "vorschlag" ? ` data-wisch="${esc(i.id)}"` : ""}>
+        ${i.status.toLowerCase() === "vorschlag" ? `<div class="stempel ja">Freigeben ✓</div><div class="stempel nein">✕ Ablehnen</div>` : ""}
         <div class="idee-titel">${esc(i.idee)}</div>
         <div class="klein" style="margin-top:4px"><span class="status s-${statusKlasse(i.status)}">${esc(i.status)}</span>
           ${i.serie ? ` · 📺 ${esc(i.serie)}` : ""}
@@ -881,6 +893,7 @@ function ideenZeichnen() {
     <div class="zeile"><button class="b" id="alleFrei" ${anzahl("Vorschlag") ? "" : "hidden"}>Alle Vorschläge freigeben</button></div>`;
   document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.ideenFilter = b.dataset.f; ideenZeichnen(); });
   if (S.kanal) beispieleAktivieren();
+  document.querySelectorAll("[data-wisch]").forEach(wischKarte);
   $("#ideenErstellen").onclick = () => neueIdeenErstellen($("#ideenAnzahl").value);
   document.querySelectorAll("[data-gehe]").forEach(b => b.onclick = () => zeige(b.dataset.gehe));
   document.querySelectorAll("[data-id]").forEach(b => b.onclick = () =>
@@ -1153,7 +1166,73 @@ async function neueIdeenErstellen(anzahl) {
   toast("Das dauert länger als gedacht. Schau gleich unter „Läufe“ nach.", true);
 }
 
-function ideenAendern(aenderung, nachricht) {
+// Ideen-Karte zur Seite wischen: rechts = freigeben, links = ablehnen (abgelehnte Ideen merkt sich das Ideen-Gedächtnis).
+// Die Karte reagiert nur auf waagerechtes Ziehen; senkrecht scrollt die Seite wie immer. Auf der Karte wechselt
+// Wischen deshalb nicht den Reiter (siehe [data-wisch] beim Reiter-Wischen unten).
+function wischKarte(karte) {
+  let start = null, dx = 0, modus = "", letzte = [];
+  const id = karte.dataset.wisch;
+  const ja = karte.querySelector(".stempel.ja"), nein = karte.querySelector(".stempel.nein");
+  const setzen = (x, animiert) => {
+    karte.style.transition = animiert ? "transform .25s ease, opacity .25s ease" : "none";
+    karte.style.transform = x ? `translateX(${x}px) rotate(${x / 22}deg)` : "";
+    const anteil = Math.min(1, Math.abs(x) / (karte.offsetWidth * 0.3));
+    ja.style.opacity = x > 0 ? anteil : 0;
+    nein.style.opacity = x < 0 ? anteil : 0;
+  };
+  karte.addEventListener("pointerdown", e => {
+    if (e.button || e.target.closest("textarea, input, select, details")) return;
+    start = { x: e.clientX, y: e.clientY }; dx = 0; modus = ""; letzte = [[e.clientX, e.timeStamp]];
+  });
+  karte.addEventListener("pointermove", e => {
+    if (!start) return;
+    const x = e.clientX - start.x, y = e.clientY - start.y;
+    if (!modus) {
+      if (Math.abs(x) > 10 && Math.abs(x) > Math.abs(y) * 1.2) { modus = "wischen"; karte.setPointerCapture(e.pointerId); karte.classList.add("wischt"); }
+      else if (Math.abs(y) > 10) { start = null; return; }  // senkrecht: Seite scrollen
+      else return;
+    }
+    dx = x;
+    letzte.push([e.clientX, e.timeStamp]); if (letzte.length > 5) letzte.shift();
+    setzen(dx, false);
+  });
+  const ende = (e, abgebrochen) => {
+    if (!start) return;
+    start = null;
+    if (modus !== "wischen") return;
+    karte.classList.remove("wischt");
+    // Tempo nur aus den letzten 120 ms: wer erst anhält und dann loslässt, hat nicht geschnippt
+    letzte.push([e.clientX, e.timeStamp]);
+    const frisch = letzte.filter(([, t]) => e.timeStamp - t <= 120);
+    const [[x1, t1]] = frisch, [x2, t2] = frisch[frisch.length - 1];
+    const tempo = t2 > t1 ? (x2 - x1) / (t2 - t1) : 0;  // px/ms
+    const weit = Math.abs(dx) > Math.max(90, karte.offsetWidth * 0.33);
+    const schnell = Math.abs(tempo) > 0.6 && Math.abs(dx) > 40 && Math.sign(tempo) === Math.sign(dx);
+    if (abgebrochen || !(weit || schnell)) return setzen(0, true);
+    const rechts = dx > 0;
+    karte.style.pointerEvents = "none";
+    setzen((rechts ? 1 : -1) * (window.innerWidth + 80), true);
+    karte.style.opacity = "0";
+    if (navigator.vibrate) navigator.vibrate(12);
+    setTimeout(() => ideeEntscheiden(id, rechts ? "freigegeben" : "abgelehnt"), 230);
+  };
+  karte.addEventListener("pointerup", e => ende(e, false));
+  karte.addEventListener("pointercancel", e => ende(e, true));
+  // nach dem Wischen keinen Knopf auf der Karte auslösen
+  karte.addEventListener("click", e => { if (karte.style.pointerEvents === "none" || Math.abs(dx) > 10) { e.stopPropagation(); e.preventDefault(); dx = 0; } }, true);
+}
+
+function ideeEntscheiden(id, status) {
+  const alt = (S.ideen.find(x => x.id === id) || {}).notiz || "";
+  ideenAendern(l => { const i = l.find(x => x.id === id); if (i) { i.status = status; if (status === "freigegeben") i.notiz = ""; } },
+    `App: Idee ${id} → ${status} (gewischt)`, true);
+  toast(status === "freigegeben" ? "Freigegeben ✓" : "Abgelehnt. Der Bot merkt sich das.", false, {
+    text: "Rückgängig",
+    fn: () => ideenAendern(l => { const i = l.find(x => x.id === id); if (i) { i.status = "Vorschlag"; i.notiz = alt; } }, `App: Idee ${id} zurück zu Vorschlag`),
+  });
+}
+
+function ideenAendern(aenderung, nachricht, leise = false) {
   // Änderung sofort anzeigen, dann bei GitHub speichern (bei Konflikt neu laden und nochmal anwenden)
   if (S.ideen) aenderung(S.ideen);
   if (S.tab === "ideen" && S.ideen) ideenZeichnen();
@@ -1165,11 +1244,11 @@ function ideenAendern(aenderung, nachricht) {
         const liste = csvLesen(frisch.text);
         aenderung(liste);
         const sha = await dateiSchreiben(pfad, csvSchreiben(liste), frisch.sha, nachricht);
-        if (pfad !== K("ideen.csv")) { toast("Gespeichert ✓"); return; }
+        if (pfad !== K("ideen.csv")) { if (!leise) toast("Gespeichert ✓"); return; }
         S.ideenSha = sha;
         S.ideen = liste;
         if (S.tab === "ideen") ideenZeichnen();
-        toast("Gespeichert ✓");
+        if (!leise) toast("Gespeichert ✓");
         return;
       } catch (e) {
         if (e.status !== 409 && e.status !== 422) { toast("Speichern fehlgeschlagen: " + e.message, true); return; }
@@ -1200,8 +1279,62 @@ async function vorschauSetzen(datei, aenderung, nachricht) {
   }
 }
 
+// ---------- Mini-Vorschaubilder in den Listen ----------
+// Der Bot legt pro Video ein kleines Standbild (v.mini, ca. 10 KB) in den Vorschau-Branch. Fehlt es (ältere Videos),
+// wird das große Vorschaubild (v.bild) verkleinert. Einmal geladen, liegt es im Cache „vb-minis“ und kommt sofort.
+const MINI_CACHE = "vb-minis";
+function miniHtml(v, i) {
+  return `<button class="mini" data-mini="${i}" aria-label="Video abspielen">▶</button>`;
+}
+async function miniHolen(v, branch) {
+  const quelle = v.mini || v.bild;
+  if (!quelle) return null;
+  const schluessel = `https://minis.videobot/${branch}/${encodeURIComponent(quelle)}?${v.sekunden || ""}-${v.aufgefrischt || ""}`;
+  const cache = "caches" in window ? await caches.open(MINI_CACHE).catch(() => null) : null;
+  const gemerkt = cache && await cache.match(schluessel);
+  if (gemerkt) return gemerkt.blob();
+  const r = await gh(`/repos/${S.repo}/contents/${encodeURIComponent(quelle)}?ref=${branch}`, { roh: true });
+  let blob = await r.blob();
+  if (!v.mini) {  // großes Cover: auf Listen-Größe verkleinern, damit der Cache klein bleibt
+    try {
+      const bild = await createImageBitmap(blob), breite = 180, hoehe = Math.round(bild.height * breite / bild.width);
+      const c = document.createElement("canvas"); c.width = breite; c.height = hoehe;
+      c.getContext("2d").drawImage(bild, 0, 0, breite, hoehe);
+      blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.8)) || blob;
+    } catch (e) { /* dann eben das große Bild */ }
+  }
+  if (cache) cache.put(schluessel, new Response(blob, { headers: { "Content-Type": blob.type || "image/jpeg" } })).catch(() => {});
+  return blob;
+}
+function minisAktivieren(liste) {
+  const branch = VB();
+  const laden = async knopf => {
+    const v = liste[knopf.dataset.mini];
+    try {
+      const blob = await miniHolen(v, branch);
+      if (!blob || !knopf.isConnected) return;
+      knopf.style.backgroundImage = `url(${URL.createObjectURL(blob)})`;
+      knopf.classList.add("geladen");
+    } catch (e) { /* Platzhalter bleibt */ }
+  };
+  const beobachter = "IntersectionObserver" in window
+    ? new IntersectionObserver(eintraege => eintraege.forEach(e => { if (e.isIntersecting) { beobachter.unobserve(e.target); laden(e.target); } }), { rootMargin: "300px" })
+    : null;
+  document.querySelectorAll("[data-mini]").forEach(knopf => {
+    if (beobachter) beobachter.observe(knopf); else laden(knopf);
+    // Antippen spielt das Video ab (wie „Video laden“)
+    knopf.onclick = () => {
+      const p = $("#player" + knopf.dataset.mini);
+      const b = p && p.querySelector("button[data-i]");
+      if (b && !b.disabled) b.click();
+      if (p) p.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+  });
+}
+
 // „Video ansehen“ und „Vorschaubild“ für eine Liste aktivieren
 function medienAktivieren(liste) {
+  minisAktivieren(liste);
   document.querySelectorAll("[data-i]").forEach(btn => btn.onclick = async () => {
     const v = liste[btn.dataset.i];
     btn.disabled = true; btn.textContent = "Lädt …";
@@ -1418,7 +1551,7 @@ document.querySelectorAll("nav button").forEach(b => (b.onclick = () => zeige(b.
 // Wischen nach links/rechts wechselt den Reiter
 (() => {
   let x0 = null, y0 = 0, t0 = 0;
-  const ignorieren = el => el.closest("input, textarea, select, video, .segment, [data-kein-wischen]");
+  const ignorieren = el => el.closest("input, textarea, select, video, .segment, [data-kein-wischen], [data-wisch]");
   document.addEventListener("touchstart", e => {
     if (e.touches.length !== 1 || $("#tabs").hidden || ignorieren(e.target)) { x0 = null; return; }
     x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();

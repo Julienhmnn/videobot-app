@@ -276,7 +276,7 @@ function kanalWechseln(id) {
   if (id === S.kanal) return;
   S.kanal = id;
   if (id) localStorage.setItem("vb_kanal", id); else localStorage.removeItem("vb_kanal");
-  Object.assign(S, { ideen: [], ideenSha: null, ideenFilter: "Vorschlag", ideenLaeuft: false, statistik: null, hookGedaechtnis: undefined, beispiele: [], videotyp: null, videotypLaeuft: false });
+  Object.assign(S, { ideen: [], ideenSha: null, ideenFilter: "Vorschlag", ideenLaeuft: false, statistik: null, hookGedaechtnis: undefined, beispiele: [], videotyp: null, format: null, videotypLaeuft: false });
   zuletztVorgeladen = 0;
   kanalAnzeigen();
   if (!$("#tabs").hidden) { zeige(S.tab); setTimeout(vorladen, 300); }
@@ -409,16 +409,18 @@ const SEITEN = {
   // ----- Ideen -----
   async ideen(k) {
     const leise = p => p.catch(e => { if (e instanceof Abbruch) throw e; return null; });
-    const [d, b, v] = await Promise.all([
+    const [d, b, v, f] = await Promise.all([
       dateiLesen(K("ideen.csv"), S.branch, k),
       S.kanal ? leise(dateiLesen(K("beispiele.json"), S.branch, k)) : null,
       S.kanal ? leise(dateiLesen(K("daten/wissen/videotyp.json"), S.branch, k)) : null,
+      S.kanal ? leise(dateiLesen(K("daten/wissen/format.json"), S.branch, k)) : null,
     ]);
     k.zeichnen();
     S.ideen = csvLesen(d.text);
     S.ideenSha = d.sha;
     try { S.beispiele = b ? JSON.parse(b.text) : []; } catch (e) { S.beispiele = []; }
     try { S.videotyp = v ? JSON.parse(v.text) : null; } catch (e) { S.videotyp = null; }
+    try { S.format = f ? JSON.parse(f.text) : null; } catch (e) { S.format = null; }
     const gemerkt = vtGemerkt();
     S.videotypLaeuft = gemerkt && Date.now() - gemerkt.start < VT_MAX ? gemerkt : false;
     ideenZeichnen();
@@ -939,6 +941,9 @@ function beispieleHtml() {
       <div class="klein" style="margin-top:4px">${fehlen
         ? `Füge Links zu Videos ein, die so sind, wie deine werden sollen. Noch ${fehlen === 1 ? "ein Beispiel" : fehlen + " Beispiele"}, dann erkennt der Bot den Videotyp.`
         : "Genug Beispiele. Der Bot kann daraus den Videotyp erkennen. Mehr Beispiele machen das Bild genauer."}</div>
+      ${S.format && S.format.mehr_beispiele ? `<div class="mehr-beispiele"><b>📣 Bitte mehr Beispiele schicken</b><br>
+        <span class="klein">${esc(S.format.grund || "Mit diesen Beispielen trifft der Bot dein Format noch nicht sicher.")}</span><br>
+        <span class="klein">Füge unten noch ein paar Links im selben Stil ein und tippe dann auf „Videotyp neu erkennen“.</span></div>` : ""}
       <div class="balken klein-balken"><div style="width:${Math.min(100, n / BEISPIELE_MINDESTENS * 100)}%"></div></div>
       <div class="zeile"><input id="beispielLink" type="url" inputmode="url" placeholder="https://www.youtube.com/shorts/…" autocapitalize="off" autocorrect="off" style="flex:1;min-width:0">
         <button class="b ok" id="beispielDazu">＋</button></div>

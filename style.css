@@ -145,3 +145,24 @@ button.b.laedt{position:relative;overflow:hidden;opacity:1;background:#e9e6f2;co
 button.b.laedt .ladebalken{position:absolute;left:0;top:0;bottom:0;background:repeating-linear-gradient(45deg,#c9c1f0 0 12px,#d8d2f6 12px 24px);background-size:34px 34px;animation:laden 1s linear infinite;transition:width 1s linear}
 button.b.laedt .ladetext{position:relative}
 @keyframes laden{to{background-position:34px 0}}
+
+/* Ideen wischen: rechts freigeben, links ablehnen */
+.karte[data-wisch]{touch-action:pan-y;user-select:none;-webkit-user-select:none;will-change:transform}
+.karte[data-wisch].wischt{z-index:2}
+.stempel{position:absolute;top:12px;z-index:1;pointer-events:none;opacity:0;padding:4px 10px;border:3px solid;border-radius:10px;
+  font:600 17px/1.1 var(--titel);text-transform:uppercase;letter-spacing:.03em;background:var(--karte)}
+.stempel.ja{left:12px;color:var(--gruen);transform:rotate(-8deg)}
+.stempel.nein{right:12px;color:var(--rot);transform:rotate(8deg)}
+.wisch-tipp{margin:6px 2px -4px}
+#toast{display:flex;align-items:center;gap:10px}
+#toast[hidden]{display:none}
+#toast button{margin-left:auto;flex:none;background:var(--akzent);color:var(--tinte);border:2px solid #fff;border-radius:10px;padding:5px 11px;font:800 14px "Nunito",sans-serif}
+
+/* Mini-Vorschaubilder in „Videos“ und „Bereit“ */
+.kopf{display:flex;gap:12px;align-items:flex-start}
+.kopf > div{flex:1;min-width:0}
+.kopf > div > b:first-child{display:block;font:600 18.5px/1.25 var(--titel);letter-spacing:-.01em}
+.mini{flex:none;width:60px;height:106px;padding:0;border:2px solid var(--tinte);border-radius:10px;background:#efe7d8 center/cover no-repeat;
+  box-shadow:2px 3px 0 var(--tinte);display:grid;place-items:center;color:var(--grau);font-size:22px;overflow:hidden}
+.mini.geladen{color:transparent}
+.mini:active{transform:translate(2px,3px);box-shadow:none}

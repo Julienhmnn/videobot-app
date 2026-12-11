@@ -7,7 +7,7 @@ const S = {
   token: localStorage.getItem("vb_token") || "",
   repo: localStorage.getItem("vb_repo") || "Julienhmnn/weltschnipsel",
   branch: "main",
-  tab: "ideen",
+  tab: localStorage.getItem("vb_tab") || "ideen",  // zuletzt offener Reiter: Neuladen bleibt auf dieser Seite
   ideenSha: null,
   ideen: [],
   plattform: "alle",
@@ -221,7 +221,9 @@ async function start(live = false) {
     gh(pfad).then(setzen).catch(e => { if (e.status === 401) anmeldeSeite("Der Token ist ungültig oder abgelaufen."); });
   } else setzen(await gh(pfad));
   $("#tabs").hidden = false;
+  if (!SEITEN[S.tab]) S.tab = "ideen";
   await zeige(S.tab);
+  scrollWiederherstellen();
   setTimeout(vorladen, 300);
 }
 
@@ -236,7 +238,7 @@ async function kanaeleLaden() {
       const c = await dateiLesen(`kanaele/${d.name}/config.yaml`);
       const name = (c.text.match(/^kanal_name:\s*"?([^"\n#]*?)"?\s*(#.*)?$/m) || [])[1] || d.name;
       return { id: d.name, name };
-    } catch (e) { return null; }
+    } catch (e) { return { id: d.name, name: d.name }; }  // Name gerade nicht lesbar: Kanal trotzdem behalten
   }));
   S.kanaele = [{ id: "", name: "Weltschnipsel" }, ...weitere.filter(Boolean)];
   if (S.kanal && !S.kanaele.some(x => x.id === S.kanal)) kanalWechseln("");
@@ -347,6 +349,18 @@ document.addEventListener("visibilitychange", () => {
   if (Date.now() - zuletztVorgeladen > 60000) { zeige(S.tab, { still: true }); vorladen(); }
 });
 
+// Beim Neuladen (Ziehen nach unten) auch die Scroll-Position auf der Seite behalten
+addEventListener("pagehide", () => {
+  try { sessionStorage.setItem("vb_scroll", JSON.stringify({ tab: S.tab, kanal: S.kanal, y: window.scrollY })); } catch (_) { /* egal */ }
+});
+function scrollWiederherstellen() {
+  try {
+    const g = JSON.parse(sessionStorage.getItem("vb_scroll") || "null");
+    sessionStorage.removeItem("vb_scroll");
+    if (g && g.tab === S.tab && g.kanal === S.kanal && g.y > 0) requestAnimationFrame(() => window.scrollTo(0, g.y));
+  } catch (_) { /* egal */ }
+}
+
 // ---------- Tabs ----------
 // Nutzer tippt gerade, schaut ein Video oder hat etwas aufgeklappt: dann nicht unter ihm neu zeichnen
 const beschaeftigt = () => {
@@ -377,6 +391,7 @@ async function zeige(tab, { frisch = false, still = false } = {}) {
   const tabs = [...document.querySelectorAll("nav button")].map(b => b.dataset.tab);
   const richtung = still || tab === S.tab ? 0 : Math.sign(tabs.indexOf(tab) - tabs.indexOf(S.tab));
   S.tab = tab;
+  try { localStorage.setItem("vb_tab", tab); } catch (_) { /* egal */ }
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("aktiv", b.dataset.tab === tab));
   $("#titel").textContent = $(`nav button[data-tab="${tab}"]`)?.textContent.trim() || "Videobot";
   let sichtbar = still;

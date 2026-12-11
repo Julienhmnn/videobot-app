@@ -241,10 +241,30 @@ function kanalAnzeigen() {
   const name = kanalName();
   $("#marke").innerHTML = `${esc(name)} <span aria-hidden="true">▾</span>`;
   document.documentElement.classList.toggle("zweitkanal", !!S.kanal);
-  $("#logoBild").hidden = !!S.kanal;
-  $("#logoBuchstabe").hidden = !S.kanal;
   $("#logoBuchstabe").textContent = name.trim().charAt(0).toUpperCase() || "?";
+  logoZeigen(S.kanal ? localStorage.getItem("vb_logo_" + S.kanal) : "schnipp-kopf.jpg");
   document.title = S.kanal ? `Videobot · ${name}` : "Videobot";
+  if (S.kanal) logoLaden(S.kanal);
+}
+// Kanalbild: kanaele/<kennung>/logo.png im Repo (gemerkt auf dem Handy), sonst der Anfangsbuchstabe
+function logoZeigen(src) {
+  if (src) $("#logoBild").src = src;
+  $("#logoBild").hidden = !src;
+  $("#logoBuchstabe").hidden = !!src;
+}
+async function logoLaden(k) {
+  try {
+    const r = await fetch(`${API}/repos/${S.repo}/contents/kanaele/${k}/logo.png?ref=${encodeURIComponent(S.branch)}`, {
+      cache: "no-store", headers: { Authorization: "Bearer " + S.token, Accept: "application/vnd.github.raw", "X-GitHub-Api-Version": "2022-11-28" } });
+    if (r.status === 404) { localStorage.removeItem("vb_logo_" + k); if (S.kanal === k) logoZeigen(null); return; }
+    if (!r.ok) return;
+    const blob = await r.blob();
+    const url = await new Promise((fertig, fehler) => {
+      const l = new FileReader(); l.onload = () => fertig(l.result); l.onerror = fehler; l.readAsDataURL(new Blob([blob], { type: "image/png" }));
+    });
+    try { localStorage.setItem("vb_logo_" + k, url); } catch (e) { /* Speicher voll: nur jetzt zeigen */ }
+    if (S.kanal === k) logoZeigen(url);
+  } catch (e) { /* offline: gemerktes Bild bleibt */ }
 }
 function kanalWechseln(id) {
   if (id === S.kanal) return;

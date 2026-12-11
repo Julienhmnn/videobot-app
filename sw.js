@@ -1,7 +1,7 @@
 // Speichert nur die App-Dateien zwischen, nie Daten von GitHub.
 // Mini-Vorschaubilder (Cache "vb-minis") legt die App selbst ab, sie bleiben bei neuen Versionen erhalten.
 // Die App startet sofort aus dem Speicher; neue Versionen werden im Hintergrund geholt und gelten ab dem nächsten Öffnen.
-const CACHE = "videobot-v32";
+const CACHE = "videobot-v33";
 const DATEIEN = ["./", "index.html", "app.js", "style.css", "manifest.json", "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "schnipp.jpg", "schnipp-kopf.jpg", "schrift/nunito.woff2", "schrift/fredoka.woff2"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(DATEIEN)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

@@ -166,3 +166,5 @@ button.b.laedt .ladetext{position:relative}
   box-shadow:2px 3px 0 var(--tinte);display:grid;place-items:center;color:var(--grau);font-size:22px;overflow:hidden}
 .mini.geladen{color:transparent}
 .mini:active{transform:translate(2px,3px);box-shadow:none}
+.lektion{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed #d8ccb4}
+.lektion:last-child{border-bottom:0}

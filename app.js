@@ -413,7 +413,13 @@ const SEITEN = {
     S.ideenSha = d.sha;
     try { S.beispiele = b ? JSON.parse(b.text) : []; } catch (e) { S.beispiele = []; }
     try { S.videotyp = v ? JSON.parse(v.text) : null; } catch (e) { S.videotyp = null; }
+    const gemerkt = vtGemerkt();
+    S.videotypLaeuft = gemerkt && Date.now() - gemerkt.start < VT_MAX ? gemerkt : false;
     ideenZeichnen();
+    if (S.kanal) videotypPruefen().then(lauf => {
+      const neu = lauf && lauf !== "fertig" ? lauf : false;
+      if (!!neu !== !!S.videotypLaeuft || lauf === "fertig") { S.videotypLaeuft = neu; if (S.tab === "ideen") zeige("ideen", { frisch: true }); }
+    }).catch(() => {});
   },
 
   // ----- Läufe -----
@@ -916,7 +922,7 @@ function beispieleHtml() {
       <div class="balken klein-balken"><div style="width:${Math.min(100, n / BEISPIELE_MINDESTENS * 100)}%"></div></div>
       <div class="zeile"><input id="beispielLink" type="url" inputmode="url" placeholder="https://www.youtube.com/shorts/…" autocapitalize="off" autocorrect="off" style="flex:1;min-width:0">
         <button class="b ok" id="beispielDazu">＋</button></div>
-      ${!fehlen ? `<div class="zeile"><button class="b haupt" id="videotypStart" ${S.videotypLaeuft ? "disabled" : ""}>${S.videotypLaeuft ? "⏳ Der Bot schaut sich die Beispiele an …" : S.videotyp ? "🔍 Videotyp neu erkennen" : "🔍 Videotyp erkennen"}</button></div>` : ""}
+      ${!fehlen ? (S.videotypLaeuft ? videotypLaeuftHtml() : `<div class="zeile"><button class="b haupt" id="videotypStart">${S.videotyp ? "🔍 Videotyp neu erkennen" : "🔍 Videotyp erkennen"}</button></div>`) : ""}
       ${liste.map((x, i) => `<div class="beispiel">
           <a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(marke[x.plattform] || "Link")}</a>
           <span class="klein">${esc(x.link.replace(/^https?:\/\/(www\.)?/, "").slice(0, 46))}</span>
@@ -998,23 +1004,94 @@ function beispieleAktivieren() {
   });
 }
 // Laptop online: dort (kann auch TikTok/Instagram laden). Sonst bei GitHub (YouTube klappt sicher).
+// „Videotyp erkennen“ läuft: auf dem Handy gemerkt (übersteht Neuladen) und am Auftrag bzw. GitHub-Lauf geprüft
+const VT_KEY = () => "vb_videotyp_" + (S.kanal || "");
+const VT_MAX = 25 * 60 * 1000;
+function vtGemerkt() { try { return JSON.parse(localStorage.getItem(VT_KEY())); } catch (e) { return null; } }
+function vtDauer() { return (60 + 50 * Math.max(5, (S.beispiele || []).length)) * 1000; }  // grobe Schätzung
+function videotypLaeuftHtml() {
+  const l = S.videotypLaeuft, seit = Date.now() - l.start;
+  const prozent = Math.max(4, Math.min(95, Math.round(100 * (1 - Math.exp(-seit / vtDauer())))));
+  const min = Math.floor(seit / 60000);
+  return `<div class="zeile"><button class="b haupt laedt" id="videotypStart" disabled>
+      <span class="ladebalken" id="vtBalken" style="width:${prozent}%"></span>
+      <span class="ladetext">⏳ Der Bot schaut sich die Beispiele an …</span></button></div>
+    <div class="klein" id="vtInfo">${l.weg === "github" ? "Läuft bei GitHub" : "Läuft auf dem Laptop"} · seit ${min < 1 ? "weniger als 1 Minute" : min + " Min."}. Du bekommst eine Meldung, wenn es fertig ist.</div>`;
+}
 async function videotypStarten() {
-  S.videotypLaeuft = true;
+  const lauf = { start: Date.now() };
+  S.videotypLaeuft = lauf;
   ideenZeichnen();
   try {
     await laptopLaden();
     if (laptopOnline()) {
-      await laptopAuftrag({ art: "videotyp" });
+      lauf.weg = "laptop";
+      lauf.id = ((await laptopAuftrag({ art: "videotyp" })) || [])[0];
       toast("Der Laptop schaut sich die Beispiele an. Dauert ein paar Minuten, du bekommst eine Meldung.");
     } else {
+      lauf.weg = "github";
       await gh(`/repos/${S.repo}/actions/workflows/videotyp.yml/dispatches`, { methode: "POST", body: { ref: S.branch, inputs: mitKanal({}) } });
       toast("Läuft bei GitHub (Laptop ist offline). Dauert ein paar Minuten.");
     }
+    localStorage.setItem(VT_KEY(), JSON.stringify(lauf));
   } catch (e) {
+    S.videotypLaeuft = false;
     toast("Start fehlgeschlagen: " + e.message, true);
   }
-  setTimeout(() => { S.videotypLaeuft = false; if (S.tab === "ideen") zeige("ideen", { frisch: true }); }, 4 * 60 * 1000);
+  if (S.tab === "ideen") ideenZeichnen();
 }
+// Prüft, ob die Erkennung noch läuft. Gibt den Lauf zurück oder null (fertig / nichts gestartet).
+async function videotypPruefen() {
+  if (!S.kanal) return null;
+  let lauf = vtGemerkt();
+  try {
+    if (!lauf || lauf.weg === "laptop") {
+      const d = await dateiLesen("auftraege.json", "auftraege");
+      const offen = JSON.parse(d.text).filter(a => a.art === "videotyp" && meinAuftrag(a));
+      const meiner = lauf && lauf.id ? offen.find(a => a.id === lauf.id) : offen.filter(a => a.status === "neu" || a.status === "laeuft").pop();
+      if (meiner && (meiner.status === "neu" || meiner.status === "laeuft")) {
+        lauf = lauf || { start: new Date(meiner.erstellt).getTime(), weg: "laptop", id: meiner.id };
+      } else if (meiner && meiner.status === "fehler") {
+        if (lauf) toast("Videotyp erkennen ist fehlgeschlagen: " + (meiner.meldung || "unbekannter Fehler"), true);
+        lauf = null;
+      } else if (lauf && lauf.id && !meiner && Date.now() - lauf.start < 2 * 60 * 1000) {
+        // Auftrag ist gerade erst geschrieben: noch nicht sichtbar
+      } else if (lauf) {
+        lauf.fertig = true;
+      }
+    } else if (lauf.weg === "github") {
+      const r = await gh(`/repos/${S.repo}/actions/workflows/videotyp.yml/runs?per_page=5`, { roh: false });
+      const run = (r.workflow_runs || []).find(x => new Date(x.created_at).getTime() >= lauf.start - 60000);
+      if (run && run.status === "completed") {
+        if (run.conclusion !== "success") toast("Videotyp erkennen bei GitHub ist fehlgeschlagen.", true);
+        else lauf.fertig = true;
+        if (run.conclusion !== "success") lauf = null;
+      }
+    }
+  } catch (e) { if (e instanceof Abbruch) throw e; /* offline: Stand behalten */ }
+  if (lauf && Date.now() - lauf.start > VT_MAX) lauf = null;
+  if (!lauf || lauf.fertig) {
+    if (lauf && lauf.fertig) toast("Videotyp erkannt ✓");
+    localStorage.removeItem(VT_KEY());
+    return lauf && lauf.fertig ? "fertig" : null;
+  }
+  localStorage.setItem(VT_KEY(), JSON.stringify(lauf));
+  return lauf;
+}
+// Balken und Text weiterlaufen lassen, alle 20 s nachsehen, ob es fertig ist
+setInterval(() => {
+  if (S.tab !== "ideen" || !S.videotypLaeuft || !$("#vtBalken")) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = videotypLaeuftHtml();
+  $("#vtBalken").style.width = tmp.querySelector("#vtBalken").style.width;
+  $("#vtInfo").innerHTML = tmp.querySelector("#vtInfo").innerHTML;
+}, 1000);
+setInterval(async () => {
+  if (S.tab !== "ideen" || !S.videotypLaeuft || document.hidden) return;
+  const lauf = await videotypPruefen().catch(() => S.videotypLaeuft);
+  if (lauf === "fertig" || !lauf) { S.videotypLaeuft = false; zeige("ideen", { frisch: true }); }
+  else S.videotypLaeuft = lauf;
+}, 20000);
 function beispieleAendern(aenderung, nachricht) {
   // wie bei den Ideen: sofort anzeigen, dann speichern (bei Konflikt frisch laden und nochmal anwenden)
   aenderung(S.beispiele = S.beispiele || []);
@@ -1179,10 +1256,11 @@ async function laptopAuftrag(auftrag) {  // ein Auftrag oder eine Liste (wird in
     let liste = [], sha;
     try { const d = await dateiLesen("auftraege.json", "auftraege"); liste = JSON.parse(d.text); sha = d.sha; }
     catch (e) { if (e.status === 404) throw new Error("Der Laptop-Wächter wurde noch nie gestartet."); throw e; }
-    neue.forEach((a, n) => liste.push({ id: Date.now().toString(36) + (n ? "-" + n : ""), status: "neu", erstellt: new Date().toISOString(),
+    const eintraege = neue.map((a, n) => ({ id: Date.now().toString(36) + (n ? "-" + n : ""), status: "neu", erstellt: new Date().toISOString(),
       ...(S.kanal ? { kanal: S.kanal } : {}), ...a }));
+    liste.push(...eintraege);
     liste = liste.slice(-Math.max(30, neue.length + 10));
-    try { await dateiSchreiben("auftraege.json", JSON.stringify(liste, null, 2), sha, `App: Auftrag ${neue[0].art}${neue.length > 1 ? " ×" + neue.length : ""}`, "auftraege"); return; }
+    try { await dateiSchreiben("auftraege.json", JSON.stringify(liste, null, 2), sha, `App: Auftrag ${neue[0].art}${neue.length > 1 ? " ×" + neue.length : ""}`, "auftraege"); return eintraege.map(e => e.id); }
     catch (e) { if ((e.status !== 409 && e.status !== 422) || versuch === 2) throw e; }
   }
 }
